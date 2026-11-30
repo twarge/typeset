@@ -527,6 +527,9 @@ struct TypesetWorkspaceView: View {
             #endif
             .onAppear {
                 loadTypstDirectoryIfNeeded()
+                #if os(macOS)
+                requestExportOnCloseFolderAccessIfNeeded(userInitiated: false)
+                #endif
                 restoreSidebarState()
                 if selectedPath.isEmpty {
                     select(document.package.selectedPath, restoringEditorState: true)
@@ -557,6 +560,9 @@ struct TypesetWorkspaceView: View {
                 didAutoExportPDFOnDisappear = false
                 didForceInitialPreviewRecompile = false
                 loadTypstDirectoryIfNeeded()
+                #if os(macOS)
+                requestExportOnCloseFolderAccessIfNeeded(userInitiated: false)
+                #endif
                 restoreSidebarState()
                 focusSourceEditor()
                 syncLanguageServiceDebugLogging()
@@ -590,6 +596,15 @@ struct TypesetWorkspaceView: View {
             .onChange(of: lspDebugLoggingEnabled) { _, _ in
                 syncLanguageServiceDebugLogging()
             }
+            #if os(macOS)
+            // The setting is shared by every window; only the one whose
+            // Settings sheet flipped it asks, so a single panel appears.
+            .onChange(of: autoExportPDFOnClose) { _, isOn in
+                if isOn, isSettingsPresented {
+                    requestExportOnCloseFolderAccessIfNeeded(userInitiated: true)
+                }
+            }
+            #endif
             .onDisappear {
                 flushPendingEditorState()
                 flushPendingScrollFraction()
@@ -4000,6 +4015,40 @@ struct TypesetWorkspaceView: View {
 
         exportPDFDirectly(to: outputURL, presentErrors: true)
     }
+
+    #if os(macOS)
+    /// Export on close never prompts, so the grant for the folder beside the
+    /// document is requested while the document is still open: when it opens
+    /// with the setting on, and when the setting is switched on.
+    private func requestExportOnCloseFolderAccessIfNeeded(userInitiated: Bool) {
+        guard autoExportPDFOnClose, canExportPDFToDefaultLocation,
+              let outputURL = defaultPDFExportURL else { return }
+        // Opening a bare .typ file already asks for this same folder.
+        if !userInitiated, fileURL?.pathExtension.lowercased() == "typ" { return }
+
+        let exportFolder = outputURL.deletingLastPathComponent()
+        guard !FolderAccessStore.hasAccess(to: exportFolder, requiresWrite: true) else { return }
+
+        // The open panel is modal; run it outside the view-update cycle.
+        Task { @MainActor in
+            // A folder turned down earlier this session is not asked for
+            // again on every open; switching the setting on always asks.
+            if userInitiated || !FolderAccessStore.wasDeclined(exportFolder),
+               FolderAccessStore.ensureAccess(
+                   to: exportFolder,
+                   requiresWrite: true,
+                   message: "Typeset saves “\(outputURL.lastPathComponent)” next to your document when it closes. Grant access to “\(exportFolder.lastPathComponent)” to export there."
+               ) {
+                return
+            }
+            recordLog(
+                "PDF won't export on close",
+                message: "Typeset doesn't have permission to write into \(exportFolder.path). Choose Export PDF to Default Location to grant access.",
+                level: .warning
+            )
+        }
+    }
+    #endif
 
     private func exportPDFOnCloseIfNeeded() {
         guard canExportPDFToDefaultLocation, autoExportPDFOnClose, !didAutoExportPDFOnDisappear else { return }

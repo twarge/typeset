@@ -20,6 +20,15 @@ enum FolderAccessStore {
     /// redundant claims on repeated lookups.
     private static var activeScopePaths: Set<String> = []
 
+    /// Folders the user was asked for this session and did not grant, so
+    /// callers that ask unprompted can avoid asking again on every open.
+    private static var declinedPaths: Set<String> = []
+
+    /// True when the user turned down a request for `folderURL` since launch.
+    static func wasDeclined(_ folderURL: URL) -> Bool {
+        declinedPaths.contains(folderURL.standardizedFileURL.path)
+    }
+
     /// Returns true when `folderURL` is usable for the requested operations,
     /// activating a stored bookmark when one covers it. Never prompts.
     static func hasAccess(to folderURL: URL, requiresWrite: Bool = false) -> Bool {
@@ -46,7 +55,10 @@ enum FolderAccessStore {
         panel.directoryURL = folder
         panel.prompt = "Grant Access"
         panel.message = message
-        guard panel.runModal() == .OK, let granted = panel.url else { return false }
+        guard panel.runModal() == .OK, let granted = panel.url else {
+            declinedPaths.insert(folder.path)
+            return false
+        }
 
         let wasActive = activeScopePaths.contains(granted.standardizedFileURL.path)
         activateScope(for: granted)
@@ -56,8 +68,10 @@ enum FolderAccessStore {
             // kept: persisting it would add a standing grant — restored on
             // every launch, listed in Settings — that nothing requested.
             if !wasActive { deactivateScope(for: granted) }
+            declinedPaths.insert(folder.path)
             return false
         }
+        declinedPaths.remove(folder.path)
         saveBookmark(for: granted)
         return true
     }
