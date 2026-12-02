@@ -23,6 +23,7 @@ struct TypesetApp: App {
             "sourceEditor.spellChecking": true,
             "sourceEditor.spellCheckingIgnoresCommands": true,
             "export.autoPDFOnClose": false,
+            "export.keepPDFUpToDate": true,
             "preview.renderWarmupDelay": 0.5,
             "preview.autoRetriggerDelay": 0.5,
             "editor.holdErrorPopupWhileEditing": true,

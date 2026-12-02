@@ -27,6 +27,7 @@ struct WorkspaceSettingsPane: View {
     @Binding var spellCheckingEnabled: Bool
     @Binding var spellCheckingIgnoresCommands: Bool
     @Binding var autoExportPDFOnClose: Bool
+    @Binding var keepExportedPDFUpToDate: Bool
     @Binding var updateReferencesOnRename: Bool
     @Binding var previewRenderWarmupDelay: Double
     @Binding var previewAutoRetriggerDelay: Double
@@ -298,6 +299,16 @@ struct WorkspaceSettingsPane: View {
                     .font(.subheadline.weight(.semibold))
 
                 Toggle("Export PDF on Close", isOn: $autoExportPDFOnClose)
+
+                // Refines export on close, so it has nothing to act on
+                // while that is off.
+                Toggle("Keep the PDF Up to Date While Editing", isOn: $keepExportedPDFUpToDate)
+                    .disabled(!autoExportPDFOnClose)
+
+                Text("Rewrites the PDF next to your document each time an edited document compiles, not only when it closes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             #endif
 

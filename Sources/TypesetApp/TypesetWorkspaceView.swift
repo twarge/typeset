@@ -245,6 +245,14 @@ struct TypesetWorkspaceView: View {
     @State private var findIsWholeWord = false
     @State private var findUsesRegularExpression = false
     @State private var didAutoExportPDFOnDisappear = false
+    /// Whether the document has changed since it was opened. Until it has,
+    /// the PDF beside it is left alone: opening a document is not a reason
+    /// to rewrite its export.
+    @State private var hasEditedSinceOpen = false
+    @State private var livePDFExportTask: Task<Void, Never>?
+    /// The PDF last written by the live export, so an unchanged compile
+    /// does not write it again.
+    @State private var lastLiveExportedPDF: Data?
     @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
     @State private var isFileSidebarPresented = false
     #if os(iOS) || os(visionOS)
@@ -313,6 +321,7 @@ struct TypesetWorkspaceView: View {
     @AppStorage("sourceEditor.spellCheckingIgnoresCommands") private var spellCheckingIgnoresCommands = true
     @AppStorage("sourceEditor.updateReferencesOnRename") private var updateReferencesOnRename = true
     @AppStorage("export.autoPDFOnClose") private var autoExportPDFOnClose = false
+    @AppStorage("export.keepPDFUpToDate") private var keepExportedPDFUpToDate = true
     @AppStorage("preview.renderWarmupDelay") private var previewRenderWarmupDelay = 0.5
     @AppStorage("preview.autoRetriggerDelay") private var previewAutoRetriggerDelay = 0.5
     // No Settings UI for this; toggle with:
@@ -465,6 +474,7 @@ struct TypesetWorkspaceView: View {
                     spellCheckingEnabled: $spellCheckingEnabled,
                     spellCheckingIgnoresCommands: $spellCheckingIgnoresCommands,
                     autoExportPDFOnClose: $autoExportPDFOnClose,
+                    keepExportedPDFUpToDate: $keepExportedPDFUpToDate,
                     updateReferencesOnRename: $updateReferencesOnRename,
                     previewRenderWarmupDelay: $previewRenderWarmupDelay,
                     previewAutoRetriggerDelay: $previewAutoRetriggerDelay,
@@ -558,6 +568,9 @@ struct TypesetWorkspaceView: View {
                 cancelPreviewAutoRetrigger()
                 loadedTypstDirectoryFileURL = nil
                 didAutoExportPDFOnDisappear = false
+                cancelLivePDFExport()
+                hasEditedSinceOpen = false
+                lastLiveExportedPDF = nil
                 didForceInitialPreviewRecompile = false
                 loadTypstDirectoryIfNeeded()
                 #if os(macOS)
@@ -573,6 +586,7 @@ struct TypesetWorkspaceView: View {
                 // The document system swapped in its own read of the lone
                 // .typ (Revert, a restored version): not an edit to mirror.
                 if readoptFolderIfDocumentWasReplaced(previous: previous) { return }
+                hasEditedSinceOpen = true
                 reconcileViewStateWithPackage()
                 // In directory mode, mirror the change back to the folder on disk.
                 scheduleDirectorySync()
@@ -618,6 +632,8 @@ struct TypesetWorkspaceView: View {
                 #if os(macOS)
                 stopDirectoryWatcher()
                 #endif
+                // The export on close writes the same file, from the final text.
+                cancelLivePDFExport()
                 exportPDFOnCloseIfNeeded()
             }
             // Quitting doesn't make the view disappear, and the document
@@ -2369,6 +2385,7 @@ struct TypesetWorkspaceView: View {
             // A clean compile can still carry warnings — show those (and clear any
             // stale errors) rather than dropping all diagnostics.
             mergeDiagnostics(compilerDiagnostics(from: preview.diagnosticsMessage))
+            scheduleLivePDFExport(preview.data)
             if !didForceInitialPreviewRecompile {
                 didForceInitialPreviewRecompile = true
                 previewNeedsRefresh = true
@@ -4049,6 +4066,56 @@ struct TypesetWorkspaceView: View {
         }
     }
     #endif
+
+    /// Keeps the PDF beside the document current while it is edited: each
+    /// successful compile of an edited document is written there, shortly
+    /// after, so a burst of compiles writes once. The preview's PDF is the
+    /// export's (the same compile), so nothing is compiled again. Like the
+    /// export on close this never prompts, and a compile that fails leaves
+    /// the last good PDF in place.
+    private func scheduleLivePDFExport(_ data: Data) {
+        livePDFExportTask?.cancel()
+        livePDFExportTask = nil
+        guard autoExportPDFOnClose, keepExportedPDFUpToDate, hasEditedSinceOpen,
+              canExportPDFToDefaultLocation, data != lastLiveExportedPDF,
+              let outputURL = defaultPDFExportURL else { return }
+
+        #if os(macOS)
+        let exportFolder = outputURL.deletingLastPathComponent()
+        guard FolderAccessStore.hasAccess(to: exportFolder, requiresWrite: true) else { return }
+        #endif
+
+        livePDFExportTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            let failure = await Task.detached(priority: .utility) { () -> String? in
+                let accessURL = outputURL.deletingLastPathComponent()
+                let didAccess = accessURL.startAccessingSecurityScopedResource()
+                defer {
+                    if didAccess {
+                        accessURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+                do {
+                    // Atomic, so a viewer watching the file never reads half of it.
+                    try data.write(to: outputURL, options: .atomic)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            if let failure {
+                exportLogger.error("Live PDF export failed: \(failure, privacy: .private)")
+            } else if !Task.isCancelled {
+                lastLiveExportedPDF = data
+            }
+        }
+    }
+
+    private func cancelLivePDFExport() {
+        livePDFExportTask?.cancel()
+        livePDFExportTask = nil
+    }
 
     private func exportPDFOnCloseIfNeeded() {
         guard canExportPDFToDefaultLocation, autoExportPDFOnClose, !didAutoExportPDFOnDisappear else { return }
