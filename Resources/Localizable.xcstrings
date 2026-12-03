@@ -1,10 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "," : {
+
+    },
+    "“%@” was changed on disk" : {
+
+    },
+    "(" : {
+
+    },
+    ")" : {
+
+    },
+    "@%@" : {
+
+    },
     "%.2fs" : {
 
     },
     "%@" : {
+
+    },
+    "%@ — Preview" : {
 
     },
     "%@ %@" : {
@@ -16,9 +34,6 @@
           }
         }
       }
-    },
-    "%@ — Preview" : {
-
     },
     "%@%@%@" : {
       "localizations" : {
@@ -46,19 +61,13 @@
         }
       }
     },
-    "(" : {
+    "•" : {
 
     },
-    ")" : {
-
-    },
-    "," : {
+    "→" : {
 
     },
     "= %@" : {
-
-    },
-    "@%@" : {
 
     },
     "A function's signature and documentation pop up when the caret is on it; Escape hides the popup until the caret leaves the function. When this is off, use Show Function Help in the editor's context menu." : {
@@ -115,10 +124,10 @@
     "Compile Typst" : {
 
     },
-    "Compiles Typst source text into a PDF with Typeset's embedded Typst compiler." : {
+    "Compiles a Typst source file or a Typeset package into a PDF. A single source file is compiled by itself, without the files beside it." : {
 
     },
-    "Compiles a Typst source file or a Typeset package into a PDF. A single source file is compiled by itself, without the files beside it." : {
+    "Compiles Typst source text into a PDF with Typeset's embedded Typst compiler." : {
 
     },
     "Complete" : {
@@ -127,13 +136,13 @@
     "Couldn’t Change the Package" : {
 
     },
+    "Create a Typst file named ${name} from ${source}" : {
+
+    },
     "Create Document" : {
 
     },
     "Create Typst File" : {
-
-    },
-    "Create a Typst file named ${name} from ${source}" : {
 
     },
     "Creates a Typst source file from text, ready to save or to open in Typeset." : {
@@ -151,10 +160,10 @@
     "Disable Auto Preview" : {
 
     },
-    "Distraction-Free Mode" : {
+    "Distraction-free mode" : {
 
     },
-    "Distraction-free mode" : {
+    "Distraction-Free Mode" : {
 
     },
     "Done" : {
@@ -196,6 +205,9 @@
     "Export ${file} as a PDF" : {
 
     },
+    "Export as PDF" : {
+
+    },
     "Export Files…" : {
 
     },
@@ -212,9 +224,6 @@
 
     },
     "Export Typst File as PDF" : {
-
-    },
-    "Export as PDF" : {
 
     },
     "Figure Insert Template" : {
@@ -244,6 +253,15 @@
     "Find" : {
 
     },
+    "Find and Replace…" : {
+
+    },
+    "Find in files" : {
+
+    },
+    "Find in Files…" : {
+
+    },
     "Find Next" : {
 
     },
@@ -251,15 +269,6 @@
 
     },
     "Find References" : {
-
-    },
-    "Find and Replace…" : {
-
-    },
-    "Find in Files…" : {
-
-    },
-    "Find in files" : {
 
     },
     "Folder Access" : {
@@ -289,6 +298,9 @@
     "Go to Definition" : {
 
     },
+    "hello@twarge.com" : {
+
+    },
     "Hide the toolbar and title bar until you move the pointer to the top of the window." : {
 
     },
@@ -310,10 +322,10 @@
     "Import" : {
 
     },
-    "Import Files" : {
+    "Import failed" : {
 
     },
-    "Import failed" : {
+    "Import Files" : {
 
     },
     "Include Sample Content" : {
@@ -340,6 +352,9 @@
     "Keep My Version" : {
 
     },
+    "Keep the PDF Up to Date While Editing" : {
+
+    },
     "Kept the versions edited here" : {
 
     },
@@ -364,6 +379,9 @@
     "New Documents" : {
 
     },
+    "New documents start with a demonstration of Typst. Turn off Include Sample Content in Settings to start empty." : {
+
+    },
     "New File" : {
 
     },
@@ -373,16 +391,19 @@
     "New Window" : {
 
     },
-    "New documents start with a demonstration of Typst. Turn off Include Sample Content in Settings to start empty." : {
-
-    },
     "Next" : {
 
     },
     "Next Match" : {
 
     },
+    "No explanation is available for this message." : {
+
+    },
     "No File Selected" : {
+
+    },
+    "No folders granted." : {
 
     },
     "No Logs" : {
@@ -391,25 +412,13 @@
     "No Packages" : {
 
     },
-    "No explanation is available for this message." : {
-
-    },
-    "No folders granted." : {
+    "Off" : {
 
     },
     "OK" : {
 
     },
-    "Off" : {
-
-    },
     "On" : {
-
-    },
-    "PDF export failed" : {
-
-    },
-    "PDF exported" : {
 
     },
     "Package" : {
@@ -425,6 +434,15 @@
 
     },
     "Paste failed" : {
+
+    },
+    "PDF export failed" : {
+
+    },
+    "PDF exported" : {
+
+    },
+    "PDF won't export on close" : {
 
     },
     "Photo import failed" : {
@@ -451,10 +469,10 @@
     "Previous Match" : {
 
     },
-    "Printing failed" : {
+    "Print…" : {
 
     },
-    "Print…" : {
+    "Printing failed" : {
 
     },
     "Quick Actions" : {
@@ -481,16 +499,16 @@
     "Rename" : {
 
     },
-    "Rename Symbol" : {
-
-    },
-    "Rename Symbol…" : {
-
-    },
     "Rename canceled" : {
 
     },
     "Rename failed" : {
+
+    },
+    "Rename Symbol" : {
+
+    },
+    "Rename Symbol…" : {
 
     },
     "Rename unavailable" : {
@@ -523,6 +541,9 @@
     "Revoke access to %@" : {
 
     },
+    "Rewrites the PDF next to your document each time an edited document compiles, not only when it closes." : {
+
+    },
     "Save failed" : {
 
     },
@@ -535,10 +556,10 @@
     "Selection failed" : {
 
     },
-    "Set Typeset Appearance" : {
+    "Set as Compile Target" : {
 
     },
-    "Set as Compile Target" : {
+    "Set Typeset Appearance" : {
 
     },
     "Settings" : {
@@ -616,13 +637,13 @@
     "Target selection failed" : {
 
     },
-    "The PDF could not be displayed." : {
-
-    },
     "The font could not be read." : {
 
     },
     "The image could not be displayed." : {
+
+    },
+    "The PDF could not be displayed." : {
 
     },
     "Theme" : {
@@ -661,13 +682,16 @@
     "Typst Packages…" : {
 
     },
+    "typst.app documentation" : {
+
+    },
     "Update References When Renaming or Moving Files" : {
 
     },
-    "Use Selection for Find" : {
+    "Use {path} for the dragged file path." : {
 
     },
-    "Use {path} for the dragged file path." : {
+    "Use Selection for Find" : {
 
     },
     "When Auto Preview is on, how long to wait after each compile before automatically recompiling again." : {
@@ -680,21 +704,6 @@
 
     },
     "Your Version" : {
-
-    },
-    "hello@twarge.com" : {
-
-    },
-    "typst.app documentation" : {
-
-    },
-    "“%@” was changed on disk" : {
-
-    },
-    "•" : {
-
-    },
-    "→" : {
 
     }
   },
