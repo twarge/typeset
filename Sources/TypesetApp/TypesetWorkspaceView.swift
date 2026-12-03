@@ -324,6 +324,20 @@ struct TypesetWorkspaceView: View {
     @AppStorage("export.keepPDFUpToDate") private var keepExportedPDFUpToDate = true
     @AppStorage("preview.renderWarmupDelay") private var previewRenderWarmupDelay = 0.5
     @AppStorage("preview.autoRetriggerDelay") private var previewAutoRetriggerDelay = 0.5
+    // View > Preview in Separate Window. Only the Mac offers it; see
+    // `isPreviewDetached`.
+    @AppStorage("preview.separateWindow") private var previewInSeparateWindow = false
+    #if os(macOS)
+    // One-shot signals to the preview's own window and back; see
+    // `DetachedPreviewPresenter`.
+    @State private var detachedPreviewFocusRequest = 0
+    @State private var documentWindowFocusRequest = 0
+    #endif
+    // The link button in the toolbar. The editor and the preview scroll each
+    // other through `scrollSync`, a plain object: none of it is state of this
+    // view, which is not evaluated as they scroll.
+    @AppStorage("preview.syncScrolling") private var syncScrolling = true
+    @State private var scrollSync = PreviewScrollSync()
     // No Settings UI for this; toggle with:
     //   defaults write com.twarge.app.typeset developer.lspDebugLogging -bool YES
     @AppStorage("developer.lspDebugLogging") private var lspDebugLoggingEnabled = false
@@ -383,14 +397,29 @@ struct TypesetWorkspaceView: View {
     }
 
     var body: some View {
+        let commands = commandSet
         workspace
-            .focusedSceneValue(\.typesetCommands, commandSet)
+            .focusedSceneValue(\.typesetCommands, commands)
             #if os(macOS)
             .background(AppAppearanceConfigurator(themePreference: themePreference))
             .background(SplitViewStateConfigurator())
             .background(DistractionFreeWindowChromeConfigurator(
                 isEnabled: isDistractionFreeWindowChrome,
                 onChromeHiddenChange: { distractionFreeChromeHidden = $0 }
+            ))
+            .background(DetachedPreviewPresenter(
+                content: isPreviewDetached && selectedView != .source
+                    ? AnyView(detachedPreview(commands: commands))
+                    : nil,
+                previewFocusRequest: detachedPreviewFocusRequest,
+                previewRaiseRequest: previewRevealRequest?.id ?? 0,
+                documentFocusRequest: documentWindowFocusRequest,
+                onClose: {
+                    // Closing the preview's window is hiding the preview.
+                    if isPreviewDetached, selectedView != .source {
+                        selectedView = .source
+                    }
+                }
             ))
             #endif
             .platformPreferredColorScheme(themePreference.colorScheme)
@@ -478,6 +507,7 @@ struct TypesetWorkspaceView: View {
                     updateReferencesOnRename: $updateReferencesOnRename,
                     previewRenderWarmupDelay: $previewRenderWarmupDelay,
                     previewAutoRetriggerDelay: $previewAutoRetriggerDelay,
+                    previewInSeparateWindow: previewInSeparateWindowBinding,
                     windowChromePreference: windowChromePreferenceBinding,
                     holdErrorPopupWhileEditing: $holdErrorPopupWhileEditing,
                     showHelpAutomatically: showHelpAutomaticallyBinding,
@@ -593,6 +623,22 @@ struct TypesetWorkspaceView: View {
             }
             .onChange(of: selectedView) { _, newValue in
                 persistViewMode(newValue)
+            }
+            .onChange(of: isPreviewDetached) { _, isDetached in
+                // The setting is shared by every window. One showing only
+                // its preview has that preview move out like the rest, and
+                // shows the source in its place.
+                if isDetached, selectedView == .preview {
+                    selectedView = .both
+                }
+            }
+            .onChange(of: syncScrolling) { _, isOn in
+                guard isOn else { return }
+                // Linked from where the code is, once both views have the
+                // link: they get it in the update this change sets off.
+                DispatchQueue.main.async {
+                    scrollSync.alignPreviewToEditor()
+                }
             }
             .onChange(of: isLogPresented) { _, isPresented in
                 // Closing the log is the user having read its notices.
@@ -757,6 +803,7 @@ struct TypesetWorkspaceView: View {
                 compactPreviewToggle
             } else {
                 sourceVisibilityToggle
+                scrollSyncToggle
                 previewVisibilityToggle
             }
             Button {
@@ -777,6 +824,7 @@ struct TypesetWorkspaceView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             sourceVisibilityToggle
+            scrollSyncToggle
             previewVisibilityToggle
             exportToolbarButton
             logsToolbarButton
@@ -825,7 +873,7 @@ struct TypesetWorkspaceView: View {
         } set: { wantVisible in
             if wantVisible {
                 if selectedView == .preview { selectedView = .both }
-            } else if selectedView == .both {
+            } else if selectedView == .both, !isPreviewDetached {
                 // Hiding code from the split leaves the preview alone.
                 selectedView = .preview
             }
@@ -854,6 +902,9 @@ struct TypesetWorkspaceView: View {
         .toggleStyle(.button)
         .labelStyle(.iconOnly)
         .help("Show Code")
+        // With the preview in a window of its own, the code is all this
+        // window has to show.
+        .disabled(isPreviewDetached)
     }
 
     private var previewVisibilityToggle: some View {
@@ -863,6 +914,29 @@ struct TypesetWorkspaceView: View {
         .toggleStyle(.button)
         .labelStyle(.iconOnly)
         .help("Show Preview")
+    }
+
+    // The link between the two panes, and so between their two toggles:
+    // while it is on, scrolling either one scrolls the other.
+    private var scrollSyncToggle: some View {
+        Toggle(isOn: $syncScrolling) {
+            Label("Scroll Code and Preview Together", systemImage: "link")
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .help("Scroll Code and Preview Together")
+        // There is nothing to keep together while only one of them shows.
+        .disabled(selectedView != .both)
+    }
+
+    /// What the editor needs to scroll with the preview, while that is on.
+    private var editorScrollSync: EditorScrollSync? {
+        guard syncScrolling else { return nil }
+        return EditorScrollSync(
+            link: scrollSync,
+            path: selectedPath,
+            spansDocument: selectedPath == document.package.compileTargetPath
+        )
     }
 
     // Compact width can't fit both panes, so a single button flips between the
@@ -1190,9 +1264,19 @@ struct TypesetWorkspaceView: View {
                 refreshPreview()
             },
             showPreview: {
-                selectedView = .preview
+                if isPreviewDetached {
+                    // There is no hiding the code here, so the preview is
+                    // "shown" by bringing its window forward.
+                    selectedView = .both
+                    #if os(macOS)
+                    detachedPreviewFocusRequest += 1
+                    #endif
+                } else {
+                    selectedView = .preview
+                }
                 refreshPreview()
             },
+            setPreviewInSeparateWindow: setPreviewInSeparateWindow,
             exportPDF: exportPDF,
             exportPDFToDefaultLocation: exportPDFToDefaultLocation,
             canExportPDFToDefaultLocation: canExportPDFToDefaultLocation,
@@ -1348,14 +1432,52 @@ struct TypesetWorkspaceView: View {
         }
     }
 
+    /// What this window shows of `selectedView`.
+    ///
     /// In compact width (iPhone, narrow multitasking windows) there isn't room
     /// for a side-by-side split, so the "both" mode collapses to the editor.
     /// The preview is reached full-screen via the single preview toolbar button.
+    /// With the preview in a window of its own, this one keeps the editor.
     private var resolvedView: WorkspaceViewMode {
+        if isPreviewDetached {
+            return .source
+        }
         if isCompactWidth, selectedView == .both {
             return .source
         }
         return selectedView
+    }
+
+    /// Whether the preview has a window to itself instead of a pane of this
+    /// one. While it does, `selectedView` is never `.preview`: the editor is
+    /// all this window has, so `.both` means the preview's window is open
+    /// and `.source` that it is closed.
+    private var isPreviewDetached: Bool {
+        #if os(macOS)
+        previewInSeparateWindow
+        #else
+        false
+        #endif
+    }
+
+    /// Turns the mode on or off from this window (the View menu, Settings).
+    /// The setting is every window's, but having asked for it here, this
+    /// document's preview comes up in its window even if it was hidden.
+    private func setPreviewInSeparateWindow(_ isOn: Bool) {
+        guard previewInSeparateWindow != isOn else { return }
+        previewInSeparateWindow = isOn
+        if isOn, selectedView != .both {
+            selectedView = .both
+            refreshPreview()
+        }
+    }
+
+    private var previewInSeparateWindowBinding: Binding<Bool> {
+        Binding {
+            previewInSeparateWindow
+        } set: { isOn in
+            setPreviewInSeparateWindow(isOn)
+        }
     }
 
     private var isCompactWidth: Bool {
@@ -1554,7 +1676,8 @@ struct TypesetWorkspaceView: View {
                         fraction: scrollRestoreFraction,
                         selection: scrollRestoreSelection,
                         revealSelection: scrollRestoreReveal
-                    )
+                    ),
+                    scrollSync: editorScrollSync
                 )
                 #if os(macOS)
                 // In distraction-free the source pane ignores the top safe
@@ -1590,14 +1713,7 @@ struct TypesetWorkspaceView: View {
     }
 
     private var preview: some View {
-        PDFPreviewView(
-            preview: previewPDF,
-            revision: previewRevision,
-            renderWarmupDelay: previewRenderWarmupDelay,
-            restoredViewport: restoredPreviewViewport,
-            onViewportChange: handlePreviewViewportChange,
-            revealRequest: previewRevealRequest
-        ) { range in
+        previewView { range in
             seek(to: range)
         }
         #if os(macOS)
@@ -1606,6 +1722,35 @@ struct TypesetWorkspaceView: View {
         .ignoresSafeArea(.container, edges: .vertical)
         #endif
     }
+
+    private func previewView(onSeek: @escaping (SourceRange) -> Void) -> PDFPreviewView {
+        PDFPreviewView(
+            preview: previewPDF,
+            revision: previewRevision,
+            renderWarmupDelay: previewRenderWarmupDelay,
+            restoredViewport: restoredPreviewViewport,
+            onViewportChange: handlePreviewViewportChange,
+            revealRequest: previewRevealRequest,
+            scrollSync: syncScrolling ? scrollSync : nil,
+            onSeek: onSeek
+        )
+    }
+
+    #if os(macOS)
+    /// The preview as its own window shows it (`DetachedPreviewPresenter`).
+    /// That window is no scene of SwiftUI's, so it publishes this document's
+    /// commands the way the document window does: the menus go on acting on
+    /// the document while the preview has the keyboard.
+    private func detachedPreview(commands: TypesetCommandSet) -> some View {
+        previewView { range in
+            seek(to: range)
+            // The caret has moved in the other window, and typing should
+            // follow it there as it does from the pane.
+            documentWindowFocusRequest += 1
+        }
+        .focusedSceneValue(\.typesetCommands, commands)
+    }
+    #endif
 
     private var selectedFile: PackageFile? {
         document.package.selectedFile
@@ -2179,7 +2324,9 @@ struct TypesetWorkspaceView: View {
         // Restore which panes were visible. An empty/unknown stored value leaves
         // the current default (`.both`) in place.
         if let restoredMode = WorkspaceViewMode(rawValue: document.package.state.viewMode) {
-            selectedView = restoredMode
+            // Saved showing only its preview, but the preview now has a
+            // window of its own: this one shows the source beside it.
+            selectedView = isPreviewDetached && restoredMode == .preview ? .both : restoredMode
         }
     }
 

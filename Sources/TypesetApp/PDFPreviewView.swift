@@ -56,6 +56,8 @@ struct PDFPreviewView: NSViewRepresentable {
     var restoredViewport: PreviewViewport?
     var onViewportChange: (PreviewViewport) -> Void = { _ in }
     var revealRequest: PreviewRevealRequest? = nil
+    /// Set to have the preview and the editor scroll together.
+    var scrollSync: PreviewScrollSync? = nil
     var onSeek: (SourceRange) -> Void
 
     func makeNSView(context: Context) -> BufferedPDFPreviewContainer {
@@ -63,8 +65,12 @@ struct PDFPreviewView: NSViewRepresentable {
     }
 
     func updateNSView(_ container: BufferedPDFPreviewContainer, context: Context) {
-        context.coordinator.update(preview: preview, revision: revision, renderWarmupDelay: renderWarmupDelay, restoredViewport: restoredViewport, onViewportChange: onViewportChange, onSeek: onSeek, in: container)
+        context.coordinator.update(preview: preview, revision: revision, renderWarmupDelay: renderWarmupDelay, restoredViewport: restoredViewport, onViewportChange: onViewportChange, onSeek: onSeek, scrollSync: scrollSync, in: container)
         context.coordinator.reveal(revealRequest, in: container)
+    }
+
+    static func dismantleNSView(_ container: BufferedPDFPreviewContainer, coordinator: Coordinator) {
+        coordinator.endScrollSync()
     }
 }
 #else
@@ -75,6 +81,8 @@ struct PDFPreviewView: UIViewRepresentable {
     var restoredViewport: PreviewViewport?
     var onViewportChange: (PreviewViewport) -> Void = { _ in }
     var revealRequest: PreviewRevealRequest? = nil
+    /// Set to have the preview and the editor scroll together.
+    var scrollSync: PreviewScrollSync? = nil
     var onSeek: (SourceRange) -> Void
 
     func makeUIView(context: Context) -> BufferedPDFPreviewContainer {
@@ -82,8 +90,12 @@ struct PDFPreviewView: UIViewRepresentable {
     }
 
     func updateUIView(_ container: BufferedPDFPreviewContainer, context: Context) {
-        context.coordinator.update(preview: preview, revision: revision, renderWarmupDelay: renderWarmupDelay, restoredViewport: restoredViewport, onViewportChange: onViewportChange, onSeek: onSeek, in: container)
+        context.coordinator.update(preview: preview, revision: revision, renderWarmupDelay: renderWarmupDelay, restoredViewport: restoredViewport, onViewportChange: onViewportChange, onSeek: onSeek, scrollSync: scrollSync, in: container)
         context.coordinator.reveal(revealRequest, in: container)
+    }
+
+    static func dismantleUIView(_ container: BufferedPDFPreviewContainer, coordinator: Coordinator) {
+        coordinator.endScrollSync()
     }
 }
 #endif
@@ -125,6 +137,10 @@ extension PDFPreviewView {
         private var handledRevealID: Int?
         /// A reveal asked for before the first document was up.
         private var pendingReveal: PreviewRevealRequest?
+
+        /// The link to the editor while the two scroll together.
+        private var scrollSync: PreviewScrollSync?
+        private weak var container: BufferedPDFPreviewContainer?
 
         init(onSeek: @escaping (SourceRange) -> Void) {
             self.onSeek = onSeek
@@ -181,12 +197,21 @@ extension PDFPreviewView {
             }
         }
 
-        func update(preview: PDFPreview?, revision: Int, renderWarmupDelay: TimeInterval, restoredViewport: PreviewViewport?, onViewportChange: @escaping (PreviewViewport) -> Void, onSeek: @escaping (SourceRange) -> Void, in container: BufferedPDFPreviewContainer) {
+        func update(preview: PDFPreview?, revision: Int, renderWarmupDelay: TimeInterval, restoredViewport: PreviewViewport?, onViewportChange: @escaping (PreviewViewport) -> Void, onSeek: @escaping (SourceRange) -> Void, scrollSync: PreviewScrollSync?, in container: BufferedPDFPreviewContainer) {
             self.onSeek = onSeek
             self.restoredViewport = restoredViewport
             // Report the visible view's zoom + scroll spot upward as the user
             // pans and zooms, so the exact location can be persisted.
             container.onViewportChange = onViewportChange
+            self.container = container
+            if self.scrollSync !== scrollSync {
+                self.scrollSync?.detach(preview: self)
+                self.scrollSync = scrollSync
+            }
+            scrollSync?.attach(preview: self)
+            container.onUserScroll = { [weak self] in
+                self?.scrollSync?.previewDidScroll()
+            }
 
             guard let preview else {
                 pendingApplyWorkItem?.cancel()
@@ -205,6 +230,7 @@ extension PDFPreviewView {
                 isPreparationCycleActive = false
                 preparationToken += 1
                 container.clear()
+                scrollSync?.previewDidChange()
                 return
             }
 
@@ -409,6 +435,10 @@ extension PDFPreviewView {
             preparingRevision = nil
             preparingSourceRects = []
             container.showInactiveView(animated: container.hasVisibleDocument)
+            // The incoming view was put where the outgoing one was when it
+            // began warming up; if the editor has been leading, that may
+            // not be where its text is on the new pages.
+            scrollSync?.previewDidChange()
             if let pendingReveal {
                 self.pendingReveal = nil
                 if pendingReveal.issued.timeIntervalSinceNow > -5 {
@@ -423,6 +453,7 @@ extension PDFPreviewView {
 
         private func seek(from viewPoint: CGPoint, in pdfView: PDFView) {
             guard let range = sourceRange(at: viewPoint, in: pdfView) else { return }
+            scrollSync?.previewDidSeek()
             onSeek(range)
         }
 
@@ -474,6 +505,31 @@ extension PDFPreviewView {
     }
 }
 
+extension PDFPreviewView.Coordinator: ScrollSyncPreview {
+    /// The view is going away; another one may already have taken its place.
+    func endScrollSync() {
+        scrollSync?.detach(preview: self)
+        scrollSync = nil
+    }
+
+    var scrollSyncRects: [PreviewSourceRect] { activeSourceRects }
+
+    var scrollSyncPageHeights: [Double] {
+        guard let document = container?.activePDFView.document else { return [] }
+        return (0..<document.pageCount).map { index in
+            Double(document.page(at: index)?.bounds(for: .cropBox).height ?? 0)
+        }
+    }
+
+    func scrollSyncSpot() -> PreviewScrollMap.Spot? {
+        container?.scrollSyncSpot()
+    }
+
+    func scrollSync(to spot: PreviewScrollMap.Spot) {
+        container?.scrollSync(to: spot)
+    }
+}
+
 #if os(macOS)
 @MainActor final class BufferedPDFPreviewContainer: NSView, NSGestureRecognizerDelegate {
     private let pdfViews: [PDFView]
@@ -486,6 +542,13 @@ extension PDFPreviewView {
     /// position doesn't clobber the saved one.
     var isApplyingViewport = false
     private weak var observedScrollClipView: NSView?
+    /// Called when the user scrolls the visible document, as opposed to its
+    /// being scrolled for them: what the editor follows.
+    var onUserScroll: (() -> Void)?
+    private weak var observedScrollView: NSScrollView?
+    /// Between the user starting a scroll (a flick, the scroller) and the
+    /// scroll view coming to rest.
+    private var isUserLiveScrolling = false
     /// True while AppKit is inside this view's `layout()`.
     private var isInLayoutPass = false
     private var isViewportReportPending = false
@@ -532,6 +595,12 @@ extension PDFPreviewView {
             NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
             observedScrollClipView = nil
         }
+        if let old = observedScrollView {
+            NotificationCenter.default.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: old)
+            NotificationCenter.default.removeObserver(self, name: NSScrollView.didEndLiveScrollNotification, object: old)
+            observedScrollView = nil
+        }
+        isUserLiveScrolling = false
         guard let scrollView = activePDFView.documentView?.enclosingScrollView else { return }
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
@@ -541,10 +610,38 @@ extension PDFPreviewView {
             object: scrollView.contentView
         )
         observedScrollClipView = scrollView.contentView
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(activeViewWillStartLiveScroll(_:)),
+            name: NSScrollView.willStartLiveScrollNotification,
+            object: scrollView
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(activeViewDidEndLiveScroll(_:)),
+            name: NSScrollView.didEndLiveScrollNotification,
+            object: scrollView
+        )
+        observedScrollView = scrollView
     }
 
     @objc private func activeViewDidScroll(_ notification: Notification) {
         reportViewport()
+        // A new page size, a zoom, a document swapped in all move the view
+        // as well; only the user's own scrolling takes the editor along.
+        if !isApplyingViewport, ScrollSyncInput.isUserScroll(in: self, isLiveScrolling: isUserLiveScrolling) {
+            onUserScroll?()
+        }
+    }
+
+    @objc private func activeViewWillStartLiveScroll(_ notification: Notification) {
+        if ScrollSyncInput.beginsUserScroll(in: self) {
+            isUserLiveScrolling = true
+        }
+    }
+
+    @objc private func activeViewDidEndLiveScroll(_ notification: Notification) {
+        isUserLiveScrolling = false
     }
 
     // MARK: - NSGestureRecognizerDelegate
@@ -562,6 +659,38 @@ extension PDFPreviewView {
 
     func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: NSGestureRecognizer) -> Bool {
         true
+    }
+
+    // MARK: - First click
+
+    /// Whether a click is acted on even when it lands on a window that
+    /// doesn't have the keyboard. In the preview's own window it nearly
+    /// always does: each click there moves the caret and hands the keyboard
+    /// straight back to the document window. AppKit spends such a click on
+    /// bringing the window forward unless the view under it accepts first
+    /// mouse, which would make every jump to the source take two.
+    private var claimsFirstClick: Bool {
+        window is DetachedPreviewWindow
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        claimsFirstClick
+    }
+
+    /// The view under a click is one of PDFKit's, and it is the one AppKit
+    /// asks about first mouse. So for the mouse-down that would otherwise
+    /// only activate the window, this view stands in as the one hit: the
+    /// click recognizer attached to it then sees the click like any other.
+    /// Scrolling, and every click once the window has the keyboard, still
+    /// goes to PDFKit.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit != nil, hit !== self, claimsFirstClick,
+              let window, !window.isKeyWindow,
+              let event = NSApp.currentEvent,
+              event.type == .leftMouseDown, event.window === window
+        else { return hit }
+        return self
     }
 
     private func reportViewport() {
@@ -791,6 +920,9 @@ extension PDFPreviewView {
     var onViewportChange: ((PreviewViewport) -> Void)?
     /// Suppresses reports while we programmatically restore/swap.
     var isApplyingViewport = false
+    /// Called when the user scrolls the visible document, as opposed to its
+    /// being scrolled for them: what the editor follows.
+    var onUserScroll: (() -> Void)?
     private var scrollObservation: NSKeyValueObservation?
     private var isViewportReportPending = false
     private var lastReportedViewport: PreviewViewport?
@@ -836,9 +968,16 @@ extension PDFPreviewView {
         scrollObservation?.invalidate()
         scrollObservation = nil
         guard let scrollView = pdfInternalScrollView(in: activePDFView) else { return }
-        scrollObservation = scrollView.observe(\.contentOffset, options: []) { [weak self] _, _ in
+        scrollObservation = scrollView.observe(\.contentOffset, options: []) { [weak self] scrollView, _ in
             MainActor.assumeIsolated {
-                self?.reportViewport()
+                guard let self else { return }
+                self.reportViewport()
+                // Only a finger takes the editor along: the view also moves
+                // when it is zoomed, resized or given a new document.
+                if !self.isApplyingViewport, !scrollView.isZooming,
+                   scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
+                    self.onUserScroll?()
+                }
             }
         }
     }
@@ -1210,4 +1349,116 @@ extension BufferedPDFPreviewContainer {
         }
         CATransaction.commit()
     }
+}
+
+// MARK: - Scrolling with the editor
+
+extension BufferedPDFPreviewContainer {
+    /// The spot on the pages at the line the preview is matched by.
+    func scrollSyncSpot() -> PreviewScrollMap.Spot? {
+        let pdfView = activePDFView
+        guard let document = pdfView.document, let geometry = scrollSyncGeometry() else { return nil }
+        let viewPoint = geometry.viewPoint(atPosition: CGFloat(geometry.viewport.referencePosition), in: pdfView)
+        guard let page = pdfView.page(for: viewPoint, nearest: true) else { return nil }
+        let index = document.index(for: page)
+        guard index != NSNotFound else { return nil }
+        let bounds = page.bounds(for: .cropBox)
+        let pagePoint = pdfView.convert(viewPoint, to: page)
+        // Between two pages the nearest one answers, at its edge.
+        return PreviewScrollMap.Spot(page: index, y: Double(min(max(0, bounds.maxY - pagePoint.y), bounds.height)))
+    }
+
+    /// Scrolls for `spot` to be at that line.
+    func scrollSync(to spot: PreviewScrollMap.Spot) {
+        let pdfView = activePDFView
+        guard let document = pdfView.document, document.pageCount > 0,
+              let page = document.page(at: min(max(0, spot.page), document.pageCount - 1)),
+              let geometry = scrollSyncGeometry() else { return }
+        let bounds = page.bounds(for: .cropBox)
+        let pagePoint = CGPoint(x: bounds.midX, y: bounds.maxY - CGFloat(spot.y))
+        let position = geometry.position(ofViewPoint: pdfView.convert(pagePoint, from: page), in: pdfView)
+        geometry.scroll(toOffset: CGFloat(geometry.viewport.offset(forReferencePosition: Double(position))))
+    }
+
+    #if os(macOS)
+    /// PDFKit's own scroll view, measured from the top of the document
+    /// whichever way up its coordinates run.
+    private struct ScrollSyncGeometry {
+        var scrollView: NSScrollView
+        /// The whole document, in the clip view's coordinates.
+        var content: CGRect
+
+        private var clipView: NSClipView { scrollView.contentView }
+
+        var viewport: ScrollSyncViewport {
+            let bounds = clipView.bounds
+            return ScrollSyncViewport(
+                offset: Double(clipView.isFlipped ? bounds.minY - content.minY : content.maxY - bounds.maxY),
+                length: Double(bounds.height),
+                contentLength: Double(content.height)
+            )
+        }
+
+        func viewPoint(atPosition position: CGFloat, in pdfView: PDFView) -> CGPoint {
+            let y = clipView.isFlipped ? content.minY + position : content.maxY - position
+            return pdfView.convert(CGPoint(x: clipView.bounds.midX, y: y), from: clipView)
+        }
+
+        func position(ofViewPoint point: CGPoint, in pdfView: PDFView) -> CGFloat {
+            let y = clipView.convert(point, from: pdfView).y
+            return clipView.isFlipped ? y - content.minY : content.maxY - y
+        }
+
+        func scroll(toOffset offset: CGFloat) {
+            let bounds = clipView.bounds
+            let y = clipView.isFlipped ? content.minY + offset : content.maxY - offset - bounds.height
+            guard abs(y - bounds.minY) > 0.5 else { return }
+            clipView.scroll(to: CGPoint(x: bounds.minX, y: y))
+            scrollView.reflectScrolledClipView(clipView)
+        }
+    }
+
+    private func scrollSyncGeometry() -> ScrollSyncGeometry? {
+        guard let scrollView = activePDFView.documentView?.enclosingScrollView,
+              let documentView = scrollView.documentView else { return nil }
+        let content = documentView.frame
+        guard content.height > 0, scrollView.contentView.bounds.height > 0 else { return nil }
+        return ScrollSyncGeometry(scrollView: scrollView, content: content)
+    }
+    #else
+    /// PDFKit's own scroll view. Its bounds are in the coordinates of its
+    /// content, zoomed as shown.
+    private struct ScrollSyncGeometry {
+        var scrollView: UIScrollView
+
+        var viewport: ScrollSyncViewport {
+            let inset = scrollView.adjustedContentInset
+            return ScrollSyncViewport(
+                offset: Double(scrollView.contentOffset.y + inset.top),
+                length: Double(scrollView.bounds.height - inset.top - inset.bottom),
+                contentLength: Double(scrollView.contentSize.height)
+            )
+        }
+
+        func viewPoint(atPosition position: CGFloat, in pdfView: PDFView) -> CGPoint {
+            pdfView.convert(CGPoint(x: scrollView.bounds.midX, y: position), from: scrollView)
+        }
+
+        func position(ofViewPoint point: CGPoint, in pdfView: PDFView) -> CGFloat {
+            scrollView.convert(point, from: pdfView).y
+        }
+
+        func scroll(toOffset offset: CGFloat) {
+            let y = offset - scrollView.adjustedContentInset.top
+            guard abs(y - scrollView.contentOffset.y) > 0.5 else { return }
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
+        }
+    }
+
+    private func scrollSyncGeometry() -> ScrollSyncGeometry? {
+        guard let scrollView = pdfInternalScrollView(in: activePDFView),
+              scrollView.contentSize.height > 0, scrollView.bounds.height > 0 else { return nil }
+        return ScrollSyncGeometry(scrollView: scrollView)
+    }
+    #endif
 }

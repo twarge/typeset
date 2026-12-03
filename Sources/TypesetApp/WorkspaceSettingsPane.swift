@@ -31,6 +31,7 @@ struct WorkspaceSettingsPane: View {
     @Binding var updateReferencesOnRename: Bool
     @Binding var previewRenderWarmupDelay: Double
     @Binding var previewAutoRetriggerDelay: Double
+    @Binding var previewInSeparateWindow: Bool
     @Binding var windowChromePreference: WindowChromePreference
     @Binding var holdErrorPopupWhileEditing: Bool
     @Binding var showHelpAutomatically: Bool
@@ -40,6 +41,8 @@ struct WorkspaceSettingsPane: View {
     // Read at document creation in `TypesetDocument.init()`; this control just
     // writes the same global key (default registered in `TypesetApp.init`).
     @AppStorage("newDocument.includesSampleContent") private var newDocumentIncludesSampleContent = true
+    // The link button in the toolbar writes the same key.
+    @AppStorage("preview.syncScrolling") private var syncScrolling = true
     #if os(macOS)
     // Snapshot of the sandbox folder grants, refreshed when the pane appears and
     // after each revoke so the list re-renders.
@@ -123,6 +126,13 @@ struct WorkspaceSettingsPane: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                Toggle("Scroll Code and Preview Together", isOn: $syncScrolling)
+
+                Text("Scrolling either one brings the other to the same place in the document. Also the link button in the toolbar, and in the View menu.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -187,6 +197,15 @@ struct WorkspaceSettingsPane: View {
                         .disabled(splitBehavior != .automatic)
                 }
                 .opacity(splitBehavior == .automatic ? 1 : 0.45)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Preview in Separate Window", isOn: $previewInSeparateWindow)
+
+                    Text("Show the preview in a window of its own instead of beside the code, on a second display for instance. Also in the View menu.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             #endif
 

@@ -127,6 +127,8 @@ struct SourceEditor: View {
     var onEditorInteraction: () -> Void = {}
     var onScrollFractionChange: (Double) -> Void = { _ in }
     var scrollRestore: SourceEditorScrollRestore?
+    /// Set to have the editor and the preview scroll together.
+    var scrollSync: EditorScrollSync?
 
     // Persisted and shared with the Settings pane (same key), so the editor
     // font size is adjustable from preferences on both platforms.
@@ -254,6 +256,7 @@ struct SourceEditor: View {
             },
             onScrollFractionChange: onScrollFractionChange,
             scrollRestore: scrollRestore,
+            scrollSync: scrollSync,
             isPackageDropTargeted: $isPackageDropTargeted,
             fontSize: $fontSize
         )

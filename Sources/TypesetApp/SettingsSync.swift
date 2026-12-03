@@ -29,6 +29,7 @@ final class SettingsSync {
         "editor.showHelpAutomatically",
         "preview.renderWarmupDelay",
         "preview.autoRetriggerDelay",
+        "preview.syncScrolling",
     ]
 
     private let defaults: UserDefaults

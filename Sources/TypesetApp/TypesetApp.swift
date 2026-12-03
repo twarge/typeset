@@ -26,6 +26,8 @@ struct TypesetApp: App {
             "export.keepPDFUpToDate": true,
             "preview.renderWarmupDelay": 0.5,
             "preview.autoRetriggerDelay": 0.5,
+            "preview.separateWindow": false,
+            "preview.syncScrolling": true,
             "editor.holdErrorPopupWhileEditing": true,
             "editor.showHelpAutomatically": true,
             "developer.lspDebugLogging": false
@@ -117,6 +119,9 @@ struct TypesetCommandSet: Equatable {
     var showSource: () -> Void
     var showSourceAndPreview: () -> Void
     var showPreview: () -> Void
+    /// Moves the preview out to a window of its own, or back into the
+    /// document window (macOS).
+    var setPreviewInSeparateWindow: (Bool) -> Void
     var exportPDF: () -> Void
     var exportPDFToDefaultLocation: () -> Void
     var canExportPDFToDefaultLocation: Bool
@@ -183,6 +188,10 @@ extension FocusedValues {
 
 struct TypesetCommands: Commands {
     @FocusedValue(\.typesetCommands) private var commands
+    #if os(macOS)
+    @AppStorage("preview.separateWindow") private var previewInSeparateWindow = false
+    #endif
+    @AppStorage("preview.syncScrolling") private var syncScrolling = true
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -370,6 +379,26 @@ struct TypesetCommands: Commands {
             }
             .keyboardShortcut("3", modifiers: .command)
             .disabled(commands == nil)
+
+            #if os(macOS)
+            // The setting is the app's rather than one document's, so it can
+            // be changed with no document open. With one open, the change
+            // goes through its window, which also brings its preview up.
+            Toggle("Preview in Separate Window", isOn: Binding(
+                get: { previewInSeparateWindow },
+                set: { isOn in
+                    if let commands {
+                        commands.setPreviewInSeparateWindow(isOn)
+                    } else {
+                        previewInSeparateWindow = isOn
+                    }
+                }
+            ))
+            #endif
+
+            // Also the link button between the two pane buttons in the
+            // toolbar.
+            Toggle("Scroll Code and Preview Together", isOn: $syncScrolling)
 
             Divider()
 

@@ -17,6 +17,9 @@
         }
       }
     },
+    "%@ — Preview" : {
+
+    },
     "%@%@%@" : {
       "localizations" : {
         "en" : {
@@ -430,10 +433,16 @@
     "Prefer a Blank Page?" : {
 
     },
+    "Preview" : {
+
+    },
     "Preview Buffer Delay" : {
 
     },
     "Preview compilation failed" : {
+
+    },
+    "Preview in Separate Window" : {
 
     },
     "Previous" : {
@@ -517,6 +526,12 @@
     "Save failed" : {
 
     },
+    "Scroll Code and Preview Together" : {
+
+    },
+    "Scrolling either one brings the other to the same place in the document. Also the link button in the toolbar, and in the View menu." : {
+
+    },
     "Selection failed" : {
 
     },
@@ -560,6 +575,9 @@
 
     },
     "Show Source and Preview" : {
+
+    },
+    "Show the preview in a window of its own instead of beside the code, on a second display for instance. Also in the View menu." : {
 
     },
     "Shrink Selection" : {

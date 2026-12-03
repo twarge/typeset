@@ -63,6 +63,8 @@ struct PlatformTextView: NSViewRepresentable {
     var onLanguageOverlayAnchorChange: (CGPoint) -> Void
     var onScrollFractionChange: (Double) -> Void = { _ in }
     var scrollRestore: SourceEditorScrollRestore?
+    /// Set while the editor scrolls together with the preview.
+    var scrollSync: EditorScrollSync?
     @Binding var isPackageDropTargeted: Bool
     @Binding var fontSize: Double
 
@@ -167,6 +169,7 @@ struct PlatformTextView: NSViewRepresentable {
         context.coordinator.isHelpPresented = isHelpPresented
         context.coordinator.onHelpDismiss = onHelpDismiss
         context.coordinator.onLanguageOverlayAnchorChange = onLanguageOverlayAnchorChange
+        context.coordinator.updateScrollSync(scrollSync)
         // Typeset paints spelling indicators itself, but lets AppKit own the
         // correction indicator and Escape-to-reject interaction. Delegate
         // filtering below limits native correction candidates to the language service's
@@ -356,11 +359,22 @@ struct PlatformTextView: NSViewRepresentable {
         private var scrollAnchorFraction: Double?
         private var isEnforcingScrollAnchor = false
 
+        /// The link to the preview while the two scroll together.
+        private var scrollSync: PreviewScrollSync?
+        /// Between the user starting a scroll (a flick, the scroller) and
+        /// the scroll view coming to rest.
+        private var isUserLiveScrolling = false
+        /// Whether the range the view is anchored to takes the preview
+        /// along: not when a click in the preview is what chose it.
+        private var anchorLeadsScrollSync = false
+        private var isSyncReportPending = false
+
         /// Glues the view to `range` until the user interacts.
         func anchorScroll(to range: NSRange) {
             scrollAnchorRange = range
             scrollAnchorFraction = nil
             isRestoringScroll = true
+            anchorLeadsScrollSync = scrollSync?.editorNavigationLeads ?? false
             enforceScrollAnchor()
         }
 
@@ -392,8 +406,15 @@ struct PlatformTextView: NSViewRepresentable {
             let isFreshScrollEvent = eventAge < 0.5
                 && (eventType == .scrollWheel || eventType == .magnify || eventType == .beginGesture)
             let isUserDriven = NSEvent.pressedMouseButtons != 0 || isFreshScrollEvent
+            if let scrollView, ScrollSyncInput.beginsUserScroll(in: scrollView) {
+                isUserLiveScrolling = true
+            }
             guard isUserDriven else { return }
             clearScrollAnchor()
+        }
+
+        @objc private func scrollViewDidEndLiveScroll(_ notification: Notification) {
+            isUserLiveScrolling = false
         }
 
         /// Scrolls so the anchor range is centered (or at the top for an
@@ -580,6 +601,12 @@ struct PlatformTextView: NSViewRepresentable {
                 name: NSScrollView.willStartLiveScrollNotification,
                 object: scrollView,
             )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(scrollViewDidEndLiveScroll(_:)),
+                name: NSScrollView.didEndLiveScrollNotification,
+                object: scrollView,
+            )
             // Track document-view frame changes too: layout growth moves the
             // anchor's position without necessarily changing clip bounds.
             scrollView.documentView?.postsFrameChangedNotifications = true
@@ -730,6 +757,7 @@ struct PlatformTextView: NSViewRepresentable {
             if !isRestoringScroll, let fraction = currentScrollFraction() {
                 onScrollFractionChange?(fraction)
             }
+            reportScrollToSync()
         }
 
         func textDidChange(_ notification: Notification) {
@@ -2255,6 +2283,117 @@ final class LineNumberRulerView: NSRulerView {
                 drawLabel(number, beside: extraRect)
             }
         }
+    }
+}
+
+// MARK: - Scrolling with the preview
+
+extension PlatformTextView.Coordinator: ScrollSyncEditor {
+    /// Takes up, changes or drops the link to the preview.
+    func updateScrollSync(_ sync: EditorScrollSync?) {
+        if scrollSync !== sync?.link {
+            scrollSync?.detach(editor: self)
+            scrollSync = sync?.link
+        }
+        if let sync {
+            sync.link.attach(editor: self, path: sync.path, spansDocument: sync.spansDocument)
+        }
+    }
+
+    /// Tells the preview about a scroll it should follow: one the user is
+    /// making, or the view going to a place they asked for. Restoring a saved
+    /// position, late layout and resizing all scroll the view as well, and
+    /// are nobody's wish to move the preview.
+    fileprivate func reportScrollToSync() {
+        guard let scrollSync, !scrollSync.isFollowing, let scrollView else { return }
+        if scrollAnchorRange != nil {
+            guard anchorLeadsScrollSync, !isSyncReportPending else { return }
+            // Often reached from inside a SwiftUI update (a selection set
+            // from outside): the preview is moved once that is over.
+            isSyncReportPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isSyncReportPending = false
+                self.scrollSync?.editorDidScroll()
+            }
+        } else if !isRestoringScroll,
+                  ScrollSyncInput.isUserScroll(in: scrollView, isLiveScrolling: isUserLiveScrolling) {
+            scrollSync.editorDidScroll()
+        }
+    }
+
+    var scrollSyncSourceLength: Int {
+        (textView?.string as NSString?)?.length ?? 0
+    }
+
+    func scrollSyncSourceOffset() -> Double? {
+        guard let scrollView, let textView,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer,
+              let viewport = scrollSyncViewport(of: scrollView) else { return nil }
+        guard layoutManager.numberOfGlyphs > 0 else { return 0 }
+        let y = viewport.referencePosition - textView.textContainerOrigin.y
+        let glyph = layoutManager.glyphIndex(for: CGPoint(x: 0, y: y), in: textContainer)
+        var glyphRange = NSRange()
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &glyphRange)
+        let characters = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        guard fragment.height > 0 else { return Double(characters.location) }
+        // Down a line of text, the source moves on by that line's length.
+        let fraction = min(1, max(0, (y - fragment.minY) / fragment.height))
+        return Double(characters.location) + Double(fraction) * Double(characters.length)
+    }
+
+    func scrollSync(toSourceOffset offset: Double) {
+        guard let scrollView, let textView,
+              let layoutManager = textView.layoutManager,
+              let viewport = scrollSyncViewport(of: scrollView) else { return }
+        // The other pane has the view now, as the wheel would.
+        clearScrollAnchor()
+        var y = textView.textContainerOrigin.y
+        let length = (textView.string as NSString).length
+        if length > 0, layoutManager.numberOfGlyphs > 0, offset.isFinite {
+            let index = min(max(0, Int(offset.rounded(.down))), length - 1)
+            var glyphRange = NSRange()
+            let fragment = layoutManager.lineFragmentRect(
+                forGlyphAt: layoutManager.glyphIndexForCharacter(at: index),
+                effectiveRange: &glyphRange
+            )
+            let characters = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            let fraction = characters.length > 0
+                ? min(1, max(0, (offset - Double(characters.location)) / Double(characters.length)))
+                : 0
+            y += fragment.minY + fragment.height * CGFloat(fraction)
+        }
+        // The very start and end of the text stand for the top and the
+        // bottom of the view, margins included: with the preview at its
+        // first or last page edge, the editor is at its own.
+        if offset <= 0 {
+            y = 0
+        } else if offset >= Double(length) {
+            y = scrollView.documentView?.frame.height ?? y
+        }
+        let clipView = scrollView.contentView
+        let documentTop = scrollView.documentView?.frame.minY ?? 0
+        let target = CGFloat(viewport.offset(forReferencePosition: y)) - scrollView.contentInsets.top + documentTop
+        guard abs(target - clipView.bounds.minY) > 0.5 else { return }
+        clipView.scroll(to: CGPoint(x: clipView.bounds.minX, y: target))
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
+    /// How far the text is scrolled, counting only the part of the view the
+    /// toolbar does not cover.
+    private func scrollSyncViewport(of scrollView: NSScrollView) -> ScrollSyncViewport? {
+        guard let documentView = scrollView.documentView else { return nil }
+        let bounds = scrollView.contentView.bounds
+        let insets = scrollView.contentInsets
+        let frame = documentView.frame
+        let length = bounds.height - insets.top - insets.bottom
+        guard length > 0, frame.height > 0 else { return nil }
+        return ScrollSyncViewport(
+            offset: bounds.minY + insets.top - frame.minY,
+            length: length,
+            contentLength: frame.height
+        )
     }
 }
 

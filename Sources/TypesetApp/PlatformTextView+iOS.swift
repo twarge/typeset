@@ -57,6 +57,8 @@ struct PlatformTextView: UIViewRepresentable {
     var onLanguageOverlayAnchorChange: (CGPoint) -> Void
     var onScrollFractionChange: (Double) -> Void = { _ in }
     var scrollRestore: SourceEditorScrollRestore?
+    /// Set while the editor scrolls together with the preview.
+    var scrollSync: EditorScrollSync?
     @Binding var isPackageDropTargeted: Bool
     @Binding var fontSize: Double
 
@@ -143,6 +145,7 @@ struct PlatformTextView: UIViewRepresentable {
         context.coordinator.onFindReferences = onFindReferences
         context.coordinator.onRenameSymbol = onRenameSymbol
         context.coordinator.onShowCodeActions = onShowCodeActions
+        context.coordinator.updateScrollSync(scrollSync)
         if let packageTextView = textView as? PackageTextView {
             packageTextView.onPasteImage = { [weak coordinator = context.coordinator] data, suggestedName in
                 coordinator?.snippetForPastedImage(data: data, suggestedName: suggestedName)
@@ -199,6 +202,7 @@ struct PlatformTextView: UIViewRepresentable {
             if textView.selectedRange != selectedRange {
                 textView.selectedRange = selectedRange
                 textView.scrollRangeToVisible(selectedRange)
+                context.coordinator.reportNavigationToScrollSync()
             }
             DispatchQueue.main.async {
                 self.selectedRange = nil
@@ -277,6 +281,11 @@ struct PlatformTextView: UIViewRepresentable {
         var onScrollFractionChange: ((Double) -> Void)?
         private var lastScrollRestoreToken = 0
         private var isRestoringScroll = false
+        /// The link to the preview while the two scroll together.
+        private var scrollSync: PreviewScrollSync?
+        /// Whether the selection being revealed takes the preview along: not
+        /// when a tap in the preview is what chose it.
+        private var revealLeadsScrollSync = false
         var insertableImagePaths: Set<String>
         var insertableTypstPaths: Set<String>
         var imageInsertTemplate: String
@@ -826,6 +835,13 @@ struct PlatformTextView: UIViewRepresentable {
                     : 0
                 onScrollFractionChange?(fraction)
             }
+            // Only a finger moves the preview along: the view also scrolls
+            // to restore a position, to settle its layout, to follow the
+            // keyboard.
+            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating,
+               let scrollSync, !scrollSync.isFollowing {
+                scrollSync.editorDidScroll()
+            }
         }
 
         /// The content offsets the view can rest at, top to bottom. The editor
@@ -844,6 +860,7 @@ struct PlatformTextView: UIViewRepresentable {
             lastScrollRestoreToken = request.token
             isRestoringScroll = true
             if request.revealSelection {
+                revealLeadsScrollSync = scrollSync?.editorNavigationLeads ?? false
                 revealSelection(request.selection ?? NSRange(location: 0, length: 0), in: textView)
             } else {
                 applyRestoreScroll(fraction: min(1, max(0, request.fraction)), selection: request.selection, in: textView, attemptsRemaining: 4, previousMaxScroll: -1)
@@ -928,6 +945,9 @@ struct PlatformTextView: UIViewRepresentable {
                     self.applyReveal(range, in: textView, attemptsRemaining: attemptsRemaining - 1, previousMaxScroll: maxScroll)
                 } else {
                     DispatchQueue.main.async { self.isRestoringScroll = false }
+                    if self.revealLeadsScrollSync {
+                        self.scrollSync?.editorDidScroll()
+                    }
                 }
             }
         }
@@ -1837,6 +1857,109 @@ struct PlatformTextView: UIViewRepresentable {
             .frame(width: 48)
             .background(.quaternary.opacity(0.18))
         }
+    }
+}
+
+// MARK: - Scrolling with the preview
+
+extension PlatformTextView.Coordinator: ScrollSyncEditor {
+    /// Takes up, changes or drops the link to the preview.
+    func updateScrollSync(_ sync: EditorScrollSync?) {
+        if scrollSync !== sync?.link {
+            scrollSync?.detach(editor: self)
+            scrollSync = sync?.link
+        }
+        if let sync {
+            sync.link.attach(editor: self, path: sync.path, spansDocument: sync.spansDocument)
+        }
+    }
+
+    /// The view was sent to a selection from outside (the outline, a search
+    /// result). The preview goes along, once the scroll has landed.
+    func reportNavigationToScrollSync() {
+        guard let scrollSync, scrollSync.editorNavigationLeads else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.scrollSync?.editorDidScroll()
+        }
+    }
+
+    var scrollSyncSourceLength: Int {
+        (textView?.text as NSString?)?.length ?? 0
+    }
+
+    func scrollSyncSourceOffset() -> Double? {
+        guard let textView, let viewport = scrollSyncViewport(of: textView),
+              let layoutManager = textView.textLayoutManager,
+              let contentManager = layoutManager.textContentManager else { return nil }
+        let length = (textView.text as NSString).length
+        guard length > 0 else { return 0 }
+        let y = viewport.referencePosition - textView.textContainerInset.top
+        guard y > 0 else { return 0 }
+        guard let fragment = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: y)) else {
+            // Below the last line, or in the top inset.
+            return Double(length)
+        }
+        let start = contentManager.offset(from: layoutManager.documentRange.location, to: fragment.rangeInElement.location)
+        let local = y - fragment.layoutFragmentFrame.minY
+        let lines = fragment.textLineFragments
+        for (index, line) in lines.enumerated() {
+            let bounds = line.typographicBounds
+            guard local < bounds.maxY || index == lines.count - 1 else { continue }
+            // Down a line of text, the source moves on by that line's length.
+            let fraction = bounds.height > 0 ? min(1, max(0, (local - bounds.minY) / bounds.height)) : 0
+            return Double(start + line.characterRange.location) + Double(fraction) * Double(line.characterRange.length)
+        }
+        return Double(start)
+    }
+
+    func scrollSync(toSourceOffset offset: Double) {
+        guard let textView, let viewport = scrollSyncViewport(of: textView),
+              let layoutManager = textView.textLayoutManager,
+              let contentManager = layoutManager.textContentManager else { return }
+        var y = textView.textContainerInset.top
+        let length = (textView.text as NSString).length
+        if length > 0, offset.isFinite {
+            let index = min(max(0, Int(offset.rounded(.down))), length - 1)
+            guard let location = contentManager.location(layoutManager.documentRange.location, offsetBy: index) else { return }
+            layoutManager.ensureLayout(for: NSTextRange(location: location))
+            guard let fragment = layoutManager.textLayoutFragment(for: location) else { return }
+            let start = contentManager.offset(from: layoutManager.documentRange.location, to: fragment.rangeInElement.location)
+            let lines = fragment.textLineFragments
+            y += fragment.layoutFragmentFrame.minY
+            for (lineIndex, line) in lines.enumerated() {
+                let range = line.characterRange
+                guard index - start < NSMaxRange(range) || lineIndex == lines.count - 1 else { continue }
+                let fraction = range.length > 0
+                    ? min(1, max(0, (offset - Double(start + range.location)) / Double(range.length)))
+                    : 0
+                y += line.typographicBounds.minY + line.typographicBounds.height * CGFloat(fraction)
+                break
+            }
+        }
+        // The very start and end of the text stand for the top and the
+        // bottom of the view, margins included: with the preview at its
+        // first or last page edge, the editor is at its own.
+        if offset <= 0 {
+            y = 0
+        } else if offset >= Double(length) {
+            y = textView.contentSize.height
+        }
+        let target = CGFloat(viewport.offset(forReferencePosition: y)) - textView.adjustedContentInset.top
+        guard abs(target - textView.contentOffset.y) > 0.5 else { return }
+        textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: target), animated: false)
+    }
+
+    /// How far the text is scrolled, counting only the part of the view that
+    /// the bars and the keyboard leave uncovered.
+    private func scrollSyncViewport(of textView: UITextView) -> ScrollSyncViewport? {
+        let inset = textView.adjustedContentInset
+        let length = textView.bounds.height - inset.top - inset.bottom
+        guard length > 0, textView.contentSize.height > 0 else { return nil }
+        return ScrollSyncViewport(
+            offset: textView.contentOffset.y + inset.top,
+            length: length,
+            contentLength: textView.contentSize.height
+        )
     }
 }
 #endif
