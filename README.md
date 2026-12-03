@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/twarge/typeset/actions/workflows/ci.yml/badge.svg)](https://github.com/twarge/typeset/actions/workflows/ci.yml)
 
-Typeset is a document-based SwiftUI app for macOS and iOS that opens `.typeset` package folders. A package is just a directory with a `.typeset` extension containing one or more Typst source files plus images and other compilation assets.
+Typeset is a document-based SwiftUI app for macOS, iOS and visionOS that opens `.typeset` package folders. A package is just a directory with a `.typeset` extension containing one or more Typst source files plus images and other compilation assets.
 
 ## License
 
@@ -10,12 +10,13 @@ Typeset's source code is licensed under the Apache License 2.0. See [LICENSE](LI
 
 ## What Exists
 
-- A Swift package with a shared `TypesetCore` module and a SwiftUI `Typeset` app target.
+- A shared `TypesetCore` framework and a multiplatform SwiftUI `Typeset` app target.
 - `DocumentGroup` support for reading and writing `.typeset` folder packages.
-- A left sidebar that lists every file in the package.
-- A source editor that opens the selected file and writes text edits back into the document package.
-- A WebKit preview view with source-position metadata embedded in the generated HTML.
-- Click-to-seek from preview back to the source editor.
+- A sidebar with the package's files, the document outline, figures, references, and search across files.
+- A source editor with syntax highlighting, completion, inline diagnostics, function help, go to definition, rename, formatting, and find and replace, all backed by Typst's own language tooling.
+- A live preview of the compiled PDF beside the code, drawn with PDFKit. On macOS, View > Preview in Separate Window moves it to a window of its own.
+- Jumping between the two: click the preview to put the caret on the source that drew that spot, or ⌘-click the source to see where it came out on the page.
+- The code and the preview scroll together, whichever one is being scrolled, in one window or two. The link button in the toolbar, View > Scroll Code and Preview Together, and Settings turn it off.
 - PDF export through the embedded Typst compiler.
 - The compiler as a system verb: a `Compile Typst` App Intent for Shortcuts
   (source text in, a PDF file out — on iOS too), and a macOS Service,
@@ -45,15 +46,15 @@ The packages the sample document imports, and everything they import in turn, sh
 
 ## Preview Architecture
 
-Tinymist obtains its editor preview through a web preview surface and a data-plane bridge that maps rendered elements back to Typst source spans. Typeset follows that same high-level shape:
+The preview is the PDF itself, shown with PDFKit. There is no web view and no intermediate HTML.
 
-1. `TypstRenderer.preview(package:)` returns an `HTMLPreview`.
-2. `PreviewHTMLBuilder` emits HTML blocks with `data-source` identifiers.
-3. The embedded JavaScript posts the clicked source range to WebKit.
-4. `PreviewWebView` converts that message into a `SourceRange`.
-5. `TypesetWorkspaceView` selects the source file and scrolls/selects the matching range.
+1. `TypstRenderer.previewPDF(package:)` compiles the package in-process and returns a `PDFPreview`: the PDF data, plus `sourceRects`, one page rectangle for every glyph, shape and image together with the source range that drew it. The rectangles come from the compiler's own laid-out frames (`render_source_rects` in `Vendor/typeset-lang-ffi`).
+2. `PDFPreviewView` hosts two `PDFView`s. A new result is loaded into the hidden one, given the visible one's zoom and scroll position, left to render for the warm-up delay, and only then swapped to the front, so the page neither flashes nor jumps while typing.
+3. A click in the preview is looked up in the rectangles and becomes a `SourceRange`; `TypesetWorkspaceView` selects that file and range in the editor.
+4. ⌘-click in the source goes the other way: `PreviewSourceLocator` finds where that offset was drawn, and the preview scrolls there and marks the spot.
+5. Scrolling the two together uses the same rectangles. `PreviewScrollMap` (in `TypesetCore`) groups them into lines of text and keeps the ones that run down the document in the order they were written, which leaves out what is drawn out of order: the outline, running headers, footnotes. A page set in columns is taken as one piece. Between those landmarks the source and the pages move in step, so the map reads both ways, and the line being matched is the middle of each view, moving to the very top and bottom as either end is reached. `PreviewScrollSync` connects the editor's and the preview's scroll views directly, so a tick of the trackpad never passes through SwiftUI state. Each view reports only scrolling the user did or asked for; the one being scrolled leads and the other follows, and after a recompile the preview goes back to where the editor is if the editor led last.
 
-The current HTML renderer is intentionally simple starter infrastructure. The next deeper step is replacing `PreviewHTMLBuilder` with a Typst-backed HTML/SVG preview pipeline while preserving the same `HTMLPreview` and click-to-seek bridge.
+`TypesetCore` still carries the pipeline this replaced: `TypstRenderer.preview(package:)` and `PreviewHTMLBuilder`, which rendered SVG pages into HTML for a WebKit view. Nothing in the app uses it any more; only its tests do.
 
 ## Development
 
@@ -80,7 +81,8 @@ both platforms. Releases are the App Store workflow
 (`.github/workflows/appstore.yml`), which archives and uploads both apps
 with the same xcodebuild invocations.
 
-The project contains a unified multiplatform `Typeset` app target plus shared
-`TypesetCore`, `TypesetQuickLook`, and `TypesetCoreTests` targets. The app
-sources use platform wrappers for AppKit and UIKit so the same workspace UI is
-hosted on both macOS and iOS.
+The project contains a unified multiplatform `Typeset` app target, the shared
+`TypesetCore` framework with its `TypesetCoreTests`, and three macOS
+extensions: `TypesetQuickLook`, `TypesetThumbnail` and `TypesetSpotlight`. The
+app sources use platform wrappers for AppKit and UIKit so the same workspace
+UI is hosted on macOS, iOS and visionOS.
