@@ -595,6 +595,13 @@ struct FileSidebar: View {
             return
         }
         guard selection != workspaceSelection else { return }
+        if case .file(let path) = selection, !files.contains(where: { $0.path == path }) {
+            // Not a file at all: the workspace's selection as this list first
+            // mirrored it, from before the document's file was open. By the
+            // time that reaches here the workspace has moved on.
+            listSelection = workspaceSelection
+            return
+        }
         if case .file(let path) = selection,
            visibleFiles.first(where: { $0.path == path })?.isPopoverPreviewable == true {
             // Images and fonts preview in a popover instead of opening, so

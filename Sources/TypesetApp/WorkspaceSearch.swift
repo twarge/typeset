@@ -543,10 +543,10 @@ struct WorkspaceSearchView: View {
                     .foregroundStyle(changeColor)
                     .frame(width: 10)
             }
-            let linePrefix = Text(prefix).foregroundColor(.secondary)
+            let linePrefix = Text(prefix).foregroundStyle(Color.secondary)
             let displayedChange = changedText.isEmpty ? "∅" : changedText
-            let highlightedChange = Text(displayedChange).foregroundColor(changeColor).bold()
-            let lineSuffix = Text(suffix).foregroundColor(.secondary)
+            let highlightedChange = Text(displayedChange).foregroundStyle(changeColor).bold()
+            let lineSuffix = Text(suffix).foregroundStyle(Color.secondary)
             Text("\(linePrefix)\(highlightedChange)\(lineSuffix)")
                 .lineLimit(2)
                 .truncationMode(.tail)

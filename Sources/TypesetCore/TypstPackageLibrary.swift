@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Synchronization
 
 /// The Typst Universe packages Typeset ships, so the sample document renders
 /// without a network.
@@ -48,18 +49,15 @@ public enum TypstBundledPackages {
     /// through here, so the repeat calls have to cost nothing.
     static func seedOnce(cacheURL: URL, fileManager: FileManager) {
         let key = cacheURL.standardizedFileURL.path
-        seededLock.lock()
-        let isFirst = seededPaths.insert(key).inserted
-        if isFirst {
+        seededPaths.withLock { paths in
+            guard paths.insert(key).inserted else { return }
             // Held across the copy, so a second compile starting meanwhile
             // waits for the packages instead of downloading them.
             seed(cacheURL: cacheURL, fileManager: fileManager)
         }
-        seededLock.unlock()
     }
 
-    private static let seededLock = NSLock()
-    nonisolated(unsafe) private static var seededPaths: Set<String> = []
+    private static let seededPaths = Mutex<Set<String>>([])
 }
 
 private final class BundleToken {}

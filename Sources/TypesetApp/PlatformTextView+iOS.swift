@@ -1276,23 +1276,10 @@ struct PlatformTextView: UIViewRepresentable {
             }
 
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                _ = provider.loadObject(ofClass: URL.self) { url, error in
                     if error != nil {
                         completion(nil)
                         return
-                    }
-                    let url: URL?
-                    if let itemURL = item as? URL {
-                        url = itemURL
-                    } else if let itemURL = item as? NSURL {
-                        url = itemURL as URL
-                    } else if let data = item as? Data,
-                              let string = String(data: data, encoding: .utf8) {
-                        url = URL(string: string)
-                    } else if let string = item as? String {
-                        url = URL(string: string)
-                    } else {
-                        url = nil
                     }
 
                     if let url {

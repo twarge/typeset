@@ -442,23 +442,11 @@ enum PackageDropLoader {
 
     private static func loadFileURL(from provider: NSItemProvider) async throws -> URL? {
         try await withCheckedThrowingContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+            _ = provider.loadObject(ofClass: URL.self) { url, error in
                 if let error {
                     continuation.resume(throwing: error)
-                    return
-                }
-
-                if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else if let url = item as? NSURL {
-                    continuation.resume(returning: url as URL)
-                } else if let data = item as? Data,
-                          let string = String(data: data, encoding: .utf8) {
-                    continuation.resume(returning: URL(string: string))
-                } else if let string = item as? String {
-                    continuation.resume(returning: URL(string: string))
                 } else {
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: url)
                 }
             }
         }

@@ -250,21 +250,25 @@ private extension TypstInstalledPackage {
 
 #if os(iOS) || os(visionOS)
 /// A package folder, for saving a copy to Files.
-private struct PackageFolderDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.folder] }
+private final class PackageFolderDocument: WritableDocument, Sendable {
+    nonisolated static let writableContentTypes: [UTType] = [.folder]
 
-    var url: URL
+    nonisolated let url: URL
 
-    init(url: URL) {
+    nonisolated init(url: URL) {
         self.url = url
     }
 
-    init(configuration: ReadConfiguration) throws {
-        throw CocoaError(.featureUnsupported)
+    nonisolated func writer(
+        configuration: sending WriteConfiguration
+    ) -> sending FileWrapperDocumentWriter<URL> {
+        FileWrapperDocumentWriter(configuration) { url, _ in
+            try FileWrapper(url: url, options: .immediate)
+        }
     }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        try FileWrapper(url: url, options: .immediate)
+    func snapshot(contentType: UTType) async throws -> sending URL {
+        url
     }
 }
 #endif

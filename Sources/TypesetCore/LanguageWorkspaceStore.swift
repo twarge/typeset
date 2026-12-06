@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Synchronization
 
 /// On-disk mirrors of open documents for the language service to read.
 ///
@@ -92,26 +93,15 @@ public actor LanguageWorkspaceStore {
     /// has a store of its own, so "once" has to be per process rather than
     /// per store: a second store purging would delete the first one's live
     /// mirror.
-    private static let purgedDirectories = PurgedDirectories()
+    private static let purgedDirectories = Mutex<Set<String>>([])
 
-    private final class PurgedDirectories: @unchecked Sendable {
-        private let lock = NSLock()
-        private var paths: Set<String> = []
-
-        /// Runs `purge` the first time `path` is seen in this process, and
-        /// holds every other caller until it has finished: a second store
-        /// that returned early could build its mirror while the first was
-        /// still deleting what it took for leftovers.
-        func purgeOnce(_ path: String, _ purge: () -> Void) {
-            lock.lock()
-            defer { lock.unlock() }
-            guard paths.insert(path).inserted else { return }
-            purge()
-        }
-    }
-
+    /// Purges `directory` the first time it is seen in this process, and
+    /// holds every other caller until that has finished: a second store
+    /// that returned early could build its mirror while the first was
+    /// still deleting what it took for leftovers.
     private static func purgeLeftoversOnce(in directory: URL, fileManager: FileManager) {
-        purgedDirectories.purgeOnce(directory.standardizedFileURL.path) {
+        purgedDirectories.withLock { paths in
+            guard paths.insert(directory.standardizedFileURL.path).inserted else { return }
             purgeLeftovers(in: directory, fileManager: fileManager)
         }
     }

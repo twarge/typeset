@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Synchronization
 
 #if canImport(TypesetLang)
 import TypesetLang
@@ -622,47 +623,45 @@ public struct TemporaryPackageWriter: Sendable {
 ///
 /// Callers must not overlap a `sync` with a compile that is still reading the
 /// returned directory; the preview pipeline runs one compile at a time.
-public final class IncrementalPackageWorkspace: @unchecked Sendable {
-    private let lock = NSLock()
-    private var rootURL: URL?
-    private var writtenFiles: [String: Data] = [:]
-    private var writtenFolders: Set<String> = []
+public final class IncrementalPackageWorkspace: Sendable {
+    private struct Mirror {
+        var rootURL: URL?
+        var writtenFiles: [String: Data] = [:]
+        var writtenFolders: Set<String> = []
+    }
+
+    private let mirror = Mutex(Mirror())
 
     public init() {}
 
     public func sync(package: DocumentPackage) throws -> URL {
-        lock.lock()
-        defer { lock.unlock() }
-
-        do {
-            return try syncLocked(package: package)
-        } catch {
-            // A sync that failed partway leaves a mirror that matches neither
-            // the last package nor this one, and the bookkeeping can no longer
-            // say which. Drop it, so the next sync starts from an empty
-            // directory instead of failing the same way for the whole session.
-            if let rootURL {
-                try? FileManager.default.removeItem(at: rootURL)
+        try mirror.withLock { mirror in
+            do {
+                return try Self.sync(package: package, into: &mirror)
+            } catch {
+                // A sync that failed partway leaves a mirror that matches neither
+                // the last package nor this one, and the bookkeeping can no longer
+                // say which. Drop it, so the next sync starts from an empty
+                // directory instead of failing the same way for the whole session.
+                if let rootURL = mirror.rootURL {
+                    try? FileManager.default.removeItem(at: rootURL)
+                }
+                mirror = Mirror()
+                throw error
             }
-            rootURL = nil
-            writtenFiles = [:]
-            writtenFolders = []
-            throw error
         }
     }
 
-    private func syncLocked(package: DocumentPackage) throws -> URL {
+    private static func sync(package: DocumentPackage, into mirror: inout Mirror) throws -> URL {
         let fileManager = FileManager.default
         let root: URL
-        if let rootURL, fileManager.fileExists(atPath: rootURL.path) {
+        if let rootURL = mirror.rootURL, fileManager.fileExists(atPath: rootURL.path) {
             root = rootURL
         } else {
             root = fileManager.temporaryDirectory
                 .appending(path: "Typeset-Preview-\(UUID().uuidString)", directoryHint: .isDirectory)
             try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
-            rootURL = root
-            writtenFiles = [:]
-            writtenFolders = []
+            mirror = Mirror(rootURL: root)
         }
 
         let folders = Set(package.allFolderPaths)
@@ -673,16 +672,16 @@ public final class IncrementalPackageWorkspace: @unchecked Sendable {
         // folder `data/` created, or a name that changed only in case on a
         // case-insensitive volume — and the newcomer cannot be created while
         // the old entry still sits in its place.
-        for removed in Set(writtenFiles.keys).subtracting(filePaths) {
+        for removed in Set(mirror.writtenFiles.keys).subtracting(filePaths) {
             try? fileManager.removeItem(at: root.appending(path: removed))
-            writtenFiles[removed] = nil
+            mirror.writtenFiles[removed] = nil
         }
-        for removed in writtenFolders.subtracting(folders).sorted(by: { $0.count > $1.count }) {
+        for removed in mirror.writtenFolders.subtracting(folders).sorted(by: { $0.count > $1.count }) {
             try? fileManager.removeItem(at: root.appending(path: removed))
-            writtenFolders.remove(removed)
+            mirror.writtenFolders.remove(removed)
         }
 
-        for folder in folders.subtracting(writtenFolders).sorted(by: { $0.count < $1.count }) {
+        for folder in folders.subtracting(mirror.writtenFolders).sorted(by: { $0.count < $1.count }) {
             try fileManager.createDirectory(
                 at: root.appending(path: folder, directoryHint: .isDirectory),
                 withIntermediateDirectories: true
@@ -692,7 +691,7 @@ public final class IncrementalPackageWorkspace: @unchecked Sendable {
         var nextWritten: [String: Data] = [:]
         nextWritten.reserveCapacity(package.files.count)
         for file in package.files {
-            if writtenFiles[file.path] != file.data {
+            if mirror.writtenFiles[file.path] != file.data {
                 let url = root.appending(path: file.path)
                 try fileManager.createDirectory(
                     at: url.deletingLastPathComponent(),
@@ -703,13 +702,13 @@ public final class IncrementalPackageWorkspace: @unchecked Sendable {
             nextWritten[file.path] = file.data
         }
 
-        writtenFiles = nextWritten
-        writtenFolders = folders
+        mirror.writtenFiles = nextWritten
+        mirror.writtenFolders = folders
         return root
     }
 
     deinit {
-        if let rootURL {
+        if let rootURL = mirror.withLock({ $0.rootURL }) {
             try? FileManager.default.removeItem(at: rootURL)
         }
     }

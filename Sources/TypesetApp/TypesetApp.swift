@@ -59,8 +59,10 @@ struct TypesetApp: App {
     }
 
     var body: some Scene {
-        DocumentGroup(newDocument: TypesetDocument()) { file in
-            TypesetWorkspaceView(document: file.$document, fileURL: file.fileURL)
+        DocumentGroup { document in
+            TypesetDocumentView(document: document)
+        } makeDocument: { configuration, _ in
+            TypesetDocument(configuration: configuration)
         }
         .commands {
             SidebarCommands()
@@ -73,13 +75,11 @@ struct TypesetApp: App {
         #if os(iOS) || os(visionOS)
         DocumentGroupLaunchScene("Typeset") {
             // Use the plain `NewDocumentButton` (Apple's documented launch-scene
-            // pattern). It delegates to the `DocumentGroup`'s `newDocument:`
+            // pattern). It delegates to the `DocumentGroup`'s `makeDocument:`
             // closure above, which both creates the document AND transitions to
             // the editor. The `for:contentType:prepareDocument:` variant we used
             // before saved the new package to Files but never presented the
-            // editor (the editor's `onAppear` never fired) — its `prepareDocument`
-            // closure was also redundant, since it only returned `TypesetDocument()`,
-            // which is exactly what `newDocument:` constructs.
+            // editor (the editor's `onAppear` never fired).
             NewDocumentButton("Create Document")
         } background: {
             Color.clear
@@ -525,80 +525,3 @@ private enum TypesetAboutPanel {
     }
 }
 #endif
-
-struct TypesetDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.typesetPackage, .typstSource] }
-    static var writableContentTypes: [UTType] { [.typesetPackage, .typstSource] }
-
-    var package: DocumentPackage
-    var openedContentType: UTType
-
-    init() {
-        let includesSample = UserDefaults.standard.bool(forKey: "newDocument.includesSampleContent")
-        let files = includesSample ? DocumentPackage.defaultFiles() : DocumentPackage.emptyFiles()
-        package = try! DocumentPackage(files: files)
-        openedContentType = .typesetPackage
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        openedContentType = configuration.contentType
-        if configuration.contentType.conforms(to: .typstSource) {
-            let name = configuration.file.preferredFilename ?? "main.typ"
-            // A wrapper that cannot produce its bytes (an unmaterialized iCloud
-            // item, a failed lazy read) must fail the open. Substituting empty
-            // content would present a blank document whose next autosave
-            // erases the real file.
-            guard let data = configuration.file.regularFileContents else {
-                throw TypesetPackageError.unreadableFile(name)
-            }
-            package = try DocumentPackage(
-                files: [PackageFile(path: name, data: data)],
-                compileTargetPath: name
-            )
-            package.recordLoadedBaseline()
-        } else {
-            package = try DocumentPackage(fileWrapper: configuration.file)
-        }
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        // Refuse to persist a package that would erase content this session
-        // never edited — the in-memory copy evidently no longer reflects what
-        // was read from disk.
-        try package.validateForSaving()
-
-        if configuration.contentType.conforms(to: .typstSource),
-           let compileTargetPath = package.mainTypstPath,
-           let file = package.files.first(where: { $0.path == compileTargetPath }) {
-            let wrapper = FileWrapper(regularFileWithContents: file.data)
-            wrapper.preferredFilename = file.name
-            return wrapper
-        }
-
-        // Reusing the on-disk wrappers for unchanged files keeps a save from
-        // rewriting every asset in the package — and from ever clobbering an
-        // untouched file with a stale in-memory copy.
-        let wrapper = package.fileWrapper(reusingUnchangedFilesFrom: configuration.existingFile)
-        wrapper.preferredFilename = configuration.existingFile?.preferredFilename ?? "Untitled.typeset"
-        return wrapper
-    }
-}
-
-struct PDFExportDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.pdf] }
-    static var writableContentTypes: [UTType] { [.pdf] }
-
-    var data: Data
-
-    init(data: Data = Data()) {
-        self.data = data
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        data = configuration.file.regularFileContents ?? Data()
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
-}

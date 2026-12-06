@@ -34,7 +34,7 @@ nonisolated final class ThumbnailProvider: QLThumbnailProvider {
                 }
                 let scale = min(maximumSize.width / pageSize.width, maximumSize.height / pageSize.height)
                 let size = CGSize(width: pageSize.width * scale, height: pageSize.height * scale)
-                nonisolated(unsafe) let drawnPage = page
+                let drawnPage = page
                 handler(QLThumbnailReply(contextSize: size) { context in
                     context.setFillColor(CGColor(gray: 1, alpha: 1))
                     context.fill(CGRect(origin: .zero, size: size))

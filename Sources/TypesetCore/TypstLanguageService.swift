@@ -690,7 +690,7 @@ public enum TypstLanguageServiceFactory {
 #if canImport(TypesetLang)
 import TypesetLang
 
-final class EmbeddedRustWorkQueue: @unchecked Sendable {
+final class EmbeddedRustWorkQueue: Sendable {
     static let languageService = EmbeddedRustWorkQueue(label: "com.twarge.typeset.embedded-rust.language-service")
     static let rendering = EmbeddedRustWorkQueue(label: "com.twarge.typeset.embedded-rust.rendering")
 

@@ -443,7 +443,8 @@ extension PDFPreviewView {
                 self.pendingReveal = nil
                 if pendingReveal.issued.timeIntervalSinceNow > -5 {
                     // After the swap's own layout has settled.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak container] in
+                    Task { [weak self, weak container] in
+                        try? await Task.sleep(for: .seconds(0.3))
                         guard let self, let container else { return }
                         self.performReveal(pendingReveal, in: container)
                     }
@@ -744,7 +745,8 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.layoutPDFView(self.inactivePDFView)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
                 guard let self else { return }
                 self.layoutPDFView(self.inactivePDFView)
                 completion()
@@ -1032,7 +1034,8 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.layoutPDFView(self.inactivePDFView)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
                 guard let self else { return }
                 self.layoutPDFView(self.inactivePDFView)
                 completion()

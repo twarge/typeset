@@ -106,8 +106,10 @@ private final class WorkspaceServices {
 }
 
 struct TypesetWorkspaceView: View {
-    @Binding var document: TypesetDocument
-    var fileURL: URL?
+    var document: TypesetDocument
+    /// Read live from the document: it follows a rename, a move and the
+    /// first save.
+    private var fileURL: URL? { document.fileURL }
 
     #if os(macOS)
     @Environment(\.undoManager) private var documentUndoManager
@@ -2443,10 +2445,10 @@ struct TypesetWorkspaceView: View {
     }
 
     /// Applies a selection/view-state mutation to the document only when the
-    /// resulting state actually differs. Writing the document binding marks the
+    /// resulting state actually differs. Changing the document's package marks the
     /// document edited and schedules an autosave — so a value-level no-op (like
     /// re-selecting the already-selected file when a document opens) must never
-    /// reach the binding. Opening a document and closing it untouched should
+    /// reach it. Opening a document and closing it untouched should
     /// leave the file byte-for-byte alone.
     private func updateDocumentStateIfChanged(_ updates: (inout DocumentPackage) throws -> Void) rethrows {
         var updated = document.package
@@ -4929,7 +4931,7 @@ struct TypesetWorkspaceView: View {
     }
 
     /// The package path of the opened `.typ` — the file the SwiftUI document
-    /// (FileDocument/DocumentGroup) persists itself and whose modification date
+    /// (DocumentGroup) persists itself and whose modification date
     /// it tracks. Our directory write-through and watcher leave it ENTIRELY to
     /// the document machinery: writing it ourselves desyncs that tracking and
     /// triggers a spurious "the file has been changed by another application" on
