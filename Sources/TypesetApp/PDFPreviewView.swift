@@ -555,6 +555,8 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
     private var isUserLiveScrolling = false
     /// True while AppKit is inside this view's `layout()`.
     private var isInLayoutPass = false
+    /// The width the preview was last fitted to; zero before the first layout.
+    private var fittedWidth: CGFloat = 0
     private var isViewportReportPending = false
     private var lastReportedViewport: PreviewViewport?
 
@@ -819,6 +821,25 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
         isInLayoutPass = true
         defer { isInLayoutPass = false }
         super.layout()
+        fitWidthIfResized()
+    }
+
+    /// Resizing the window or dragging the divider puts the preview back to
+    /// fitting its width, whatever it was zoomed to. The first layout is not
+    /// a resize, and keeps the zoom the document was restored with.
+    private func fitWidthIfResized() {
+        let width = bounds.width
+        guard width > 0, width != fittedWidth else { return }
+        let isResize = fittedWidth > 0
+        fittedWidth = width
+        guard isResize else { return }
+        // Out of the layout pass: PDFKit lays its document out on the spot.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.bounds.width == width else { return }
+            for pdfView in self.pdfViews where !pdfView.autoScales {
+                pdfView.autoScales = true
+            }
+        }
     }
 
     private func relayoutPDFViews() {
@@ -920,6 +941,8 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
 
 @MainActor final class BufferedPDFPreviewContainer: UIView {
     private let pdfViews: [PDFView]
+    /// The width the preview was last fitted to; zero before the first layout.
+    private var fittedWidth: CGFloat = 0
     private var activeIndex = 0
     private var presentationRevision = 0
     /// Reports the visible view's viewport (zoom + scroll spot) as the user pans
@@ -1120,6 +1143,18 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // A change of width (rotation, a resized window, the divider) puts
+        // the preview back to fitting its width. The first layout is not a
+        // resize, and keeps the zoom the document was restored with.
+        let width = bounds.width
+        if width > 0, width != fittedWidth {
+            if fittedWidth > 0 {
+                for pdfView in pdfViews where !pdfView.autoScales {
+                    pdfView.autoScales = true
+                }
+            }
+            fittedWidth = width
+        }
         relayoutPDFViews()
     }
 
