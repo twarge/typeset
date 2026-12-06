@@ -100,6 +100,9 @@ struct PDFPreviewView: UIViewRepresentable {
 }
 #endif
 
+/// The space, in page points, left below each page of the preview.
+private let previewPageGap: CGFloat = 8
+
 extension PDFPreviewView {
     func makeCoordinator() -> Coordinator {
         Coordinator(onSeek: onSeek)
@@ -849,11 +852,13 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
     private static func configure(_ pdfView: PDFView) {
         pdfView.displayMode = .singlePageContinuous
         pdfView.displayDirection = .vertical
-        // Visible page breaks with PDFKit's default (non-zero) margins. Don't
-        // set `pageBreakMargins = .zero`: zero-size break geometry fed PDFKit's
-        // Metal renderer degenerate draws (instanceCount 0) that crashed under
-        // API validation when pinch-zooming.
+        // Pages run edge to edge, with only a gap below each one to tell it
+        // from the next. Not `pageBreakMargins = .zero`: zero-size break
+        // geometry once fed PDFKit's Metal renderer degenerate draws
+        // (instanceCount 0) that crashed under API validation when
+        // pinch-zooming.
         pdfView.displaysPageBreaks = true
+        pdfView.pageBreakMargins = NSEdgeInsets(top: 0, left: 0, bottom: previewPageGap, right: 0)
         pdfView.pageShadowsEnabled = false
         pdfView.autoScales = true
         pdfView.minScaleFactor = 0.25
@@ -1138,10 +1143,10 @@ extension PDFPreviewView.Coordinator: ScrollSyncPreview {
     private static func configure(_ pdfView: PDFView) {
         pdfView.displayMode = .singlePageContinuous
         pdfView.displayDirection = .vertical
-        // Visible page breaks with PDFKit's default (non-zero) margins — see the
-        // macOS configure() note: zero-size break geometry triggers degenerate
-        // Metal draws under API validation.
+        // Pages run edge to edge, with only a gap below each one — see the
+        // macOS configure() note on why the margins are not all zero.
         pdfView.displaysPageBreaks = true
+        pdfView.pageBreakMargins = UIEdgeInsets(top: 0, left: 0, bottom: previewPageGap, right: 0)
         pdfView.pageShadowsEnabled = false
         pdfView.autoScales = true
         pdfView.minScaleFactor = 0.25
