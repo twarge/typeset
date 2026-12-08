@@ -32,6 +32,9 @@ struct TypesetApp: App {
             "editor.showHelpAutomatically": true,
             "developer.lspDebugLogging": false
         ])
+        // With -ScreenshotMode YES: no tips, and a document to open (see
+        // ScreenshotMode.swift). Before TipKit is configured.
+        ScreenshotMode.start()
         // Tips are shown once each and remembered across launches; a failure
         // here only means none appear.
         try? Tips.configure([.displayFrequency(.immediate)])
@@ -39,7 +42,10 @@ struct TypesetApp: App {
         // rest of the compiler's one-time setup) while the user waits on it.
         TypstRuntime.warmUp()
         Self.removeStaleTemporaryItems()
-        SettingsSync.shared.start()
+        // A screenshot run's settings are its own launch arguments.
+        if !ScreenshotMode.isOn {
+            SettingsSync.shared.start()
+        }
         DiagnosticReports.shared.start()
     }
 
@@ -61,6 +67,7 @@ struct TypesetApp: App {
     var body: some Scene {
         DocumentGroup { document in
             TypesetDocumentView(document: document)
+                .screenshotWindow()
         } makeDocument: { configuration, _ in
             TypesetDocument(configuration: configuration)
         }

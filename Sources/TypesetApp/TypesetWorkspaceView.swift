@@ -581,6 +581,7 @@ struct TypesetWorkspaceView: View {
                 syncLanguageServiceWorkspace()
                 didForceInitialPreviewRecompile = false
                 refreshPreview()
+                applyScreenshotState()
             }
             .onChange(of: fileURL) { _, _ in
                 flushPendingEditorState()
@@ -674,6 +675,7 @@ struct TypesetWorkspaceView: View {
                 #if os(iOS) || os(visionOS)
                 cancelIOSDistractionFreeHide()
                 #endif
+                ScreenshotMode.noteClosed()
                 setAutoPreviewEnabled(false)
                 // Flush any pending folder writes before the view goes away.
                 syncDirectoryToDisk()
@@ -1221,7 +1223,7 @@ struct TypesetWorkspaceView: View {
             canSetCompileTarget: canSetCompileTarget,
             expandedFolders: Set(document.package.state.expandedFolders),
             documentSymbols: documentSymbols,
-            restoredSidebarTabRawValue: document.package.state.sidebarTab,
+            restoredSidebarTabRawValue: ScreenshotMode.sidebarTab ?? document.package.state.sidebarTab,
             findActivation: $isFindActivationPending,
             referenceFilterActivation: $pendingReferenceFilter,
             pendingEdit: $pendingFileTreeEdit,
@@ -2097,6 +2099,11 @@ struct TypesetWorkspaceView: View {
 
     private func focusSourceEditor() {
         guard selectedFile?.isTextEditable == true else { return }
+        #if os(iOS) || os(visionOS)
+        // A focused editor blinks its caret and, without a hardware
+        // keyboard, brings up the software one.
+        guard !ScreenshotMode.isOn else { return }
+        #endif
         sourceEditorFocusRequest += 1
     }
 
@@ -2330,6 +2337,82 @@ struct TypesetWorkspaceView: View {
             // window of its own: this one shows the source beside it.
             selectedView = isPreviewDetached && restoredMode == .preview ? .both : restoredMode
         }
+        applyScreenshotLayout()
+    }
+
+    /// The sidebar and panes a screenshot asks for (see `ScreenshotMode`),
+    /// over what the document saved. On iPhone the sidebar is a sheet.
+    private func applyScreenshotLayout() {
+        if ScreenshotMode.sidebarTab != nil {
+            #if os(macOS)
+            columnVisibility = .all
+            #else
+            isFileSidebarPresented = true
+            #endif
+        }
+        if let panes = ScreenshotMode.panes {
+            selectedView = panes
+        }
+    }
+
+    /// The log and the caret a screenshot asks for, once the document is up.
+    private func applyScreenshotState() {
+        if ScreenshotMode.showsLog {
+            isLogPresented = true
+        }
+        if let marker = ScreenshotMode.caretMarker {
+            placeScreenshotCaret(after: marker)
+        }
+        #if os(iOS) || os(visionOS)
+        if ScreenshotMode.sidebarTab != nil {
+            reshowScreenshotInspector()
+        }
+        #endif
+    }
+
+    #if os(iOS) || os(visionOS)
+    /// On iPad, the second launch after an install brings the inspector up
+    /// hidden though its binding is true, so the sidebar a screenshot asks
+    /// for is missing. Taking the inspector down and putting it back up once
+    /// the window has laid out shows it.
+    private func reshowScreenshotInspector() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            guard !usesFileSidebarSheet, fileSidebarInspectorPresented else { return }
+            fileSidebarInspectorPresented = false
+            try? await Task.sleep(for: .milliseconds(500))
+            syncFileSidebarPresentation()
+        }
+    }
+    #endif
+
+    /// Puts the caret just after `marker` and shows what the language server
+    /// offers there: its completions with `-ScreenshotComplete`, otherwise
+    /// the signature help or documentation that comes up by itself as the
+    /// caret moves. The server has only just been given the file, so it is
+    /// asked once a second until it answers.
+    private func placeScreenshotCaret(after marker: String) {
+        guard let found = sourceText.range(of: marker) else { return }
+        let caret = NSRange(location: NSRange(found, in: sourceText).upperBound, length: 0)
+        sourceSelectionRange = caret
+        sourceCaretLocation = caret.location
+        requestEditorScrollRestore(0, selection: caret)
+        sourceEditorFocusRequest += 1
+        let completes = ScreenshotMode.requestsCompletion
+        Task { @MainActor in
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .seconds(1))
+                let answered = completes
+                    ? !completionItems.isEmpty
+                    : signatureHelp != nil || hoverInfo != nil
+                if answered { return }
+                requestLanguageIntelligence(
+                    forceCompletion: completes,
+                    allowAutomaticCompletion: false,
+                    selectionRange: caret
+                )
+            }
+        }
     }
 
     private func persistViewMode(_ mode: WorkspaceViewMode) {
@@ -2451,6 +2534,9 @@ struct TypesetWorkspaceView: View {
     /// reach it. Opening a document and closing it untouched should
     /// leave the file byte-for-byte alone.
     private func updateDocumentStateIfChanged(_ updates: (inout DocumentPackage) throws -> Void) rethrows {
+        // A screenshot leaves the document as it was opened: saving the view
+        // state it was given would mark it edited.
+        guard !ScreenshotMode.isOn else { return }
         var updated = document.package
         try updates(&updated)
         guard updated.state != document.package.state
@@ -2557,6 +2643,7 @@ struct TypesetWorkspaceView: View {
 
         previewCompileTask = nil
         isPreviewCompiling = false
+        ScreenshotMode.noteCompiled()
         if previewNeedsRefresh {
             startPreviewCompileIfNeeded()
         } else {

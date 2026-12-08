@@ -160,6 +160,11 @@ struct SplitViewStateConfigurator: NSViewRepresentable {
                     return
                 }
 
+                if ScreenshotMode.isOn {
+                    self.pinScreenshotSidebarWidth(in: splitView)
+                    return
+                }
+
                 splitView.autosaveName = NSSplitView.AutosaveName("Typeset.WorkspaceSidebar")
                 guard !self.didSetInitialSidebarWidth,
                       UserDefaults.standard.object(forKey: "NSSplitView Subview Frames Typeset.WorkspaceSidebar") == nil,
@@ -169,6 +174,29 @@ struct SplitViewStateConfigurator: NSViewRepresentable {
 
                 splitView.setPosition(320, ofDividerAt: 0)
                 self.didSetInitialSidebarWidth = true
+            }
+        }
+
+        /// Screenshot mode opens the sidebar at its ideal width every time, not
+        /// at a width an earlier shot saved. The sidebar is shown a moment after
+        /// the window appears, so this checks for a few seconds.
+        private func pinScreenshotSidebarWidth(in splitView: NSSplitView) {
+            guard !didSetInitialSidebarWidth else { return }
+            didSetInitialSidebarWidth = true
+            pinScreenshotSidebarWidth(in: splitView, attempts: 12)
+        }
+
+        private func pinScreenshotSidebarWidth(in splitView: NSSplitView, attempts: Int) {
+            if splitView.arrangedSubviews.count > 1,
+               let sidebar = splitView.arrangedSubviews.first,
+               !splitView.isSubviewCollapsed(sidebar),
+               abs(sidebar.frame.width - 320) > 0.5 {
+                splitView.setPosition(320, ofDividerAt: 0)
+            }
+            guard attempts > 1 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak splitView] in
+                guard let self, let splitView else { return }
+                self.pinScreenshotSidebarWidth(in: splitView, attempts: attempts - 1)
             }
         }
     }
@@ -373,6 +401,8 @@ struct DistractionFreeWindowChromeConfigurator: NSViewRepresentable {
         }
 
         private func isScreenPointInRevealArea(_ point: NSPoint, of window: NSWindow) -> Bool {
+            // A screenshot shows the chrome hidden, wherever the pointer is.
+            guard !ScreenshotMode.isOn else { return false }
             let frame = window.frame
             guard point.x >= frame.minX, point.x <= frame.maxX else { return false }
             // `NSRect.contains` excludes the max-Y edge — which is exactly the
