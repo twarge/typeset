@@ -29,7 +29,7 @@
 # shot. Runs of different apps take turns at the Mac through a lock; their
 # simulators work side by side.
 
-KIT_VERSION=1
+KIT_VERSION=2
 KIT=${${(%):-%x}:A:h}     # this file's folder: scripts/screenshots
 KIT_LOCK=/tmp/twarge-screenshots-mac.lock
 
@@ -208,12 +208,18 @@ for devices in json.load(sys.stdin)["devices"].values():
     fi
     xcrun simctl boot $udid 2>/dev/null || true
     xcrun simctl bootstatus $udid -b >/dev/null
+    # 9:41 on Tuesday 9 January, so the date an iPad shows beside the time is
+    # the same every day. simctl takes a date only in UTC with fractional
+    # seconds (2024-01-09T14:41:00.000Z); the local 9:41 is worked out here.
+    # The date goes in a call of its own, after the rest: given together with
+    # the other flags, the iPad shows the wrong weekday.
+    local at
+    at=$(TZ=UTC date -j -f %s "$(date -j -f %Y-%m-%dT%H:%M:%S 2024-01-09T09:41:00 +%s)" +%Y-%m-%dT%H:%M:%S.000Z)
     if [[ $type != *Watch* ]]; then
-        xcrun simctl status_bar $udid override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+        xcrun simctl status_bar $udid override --dataNetwork wifi --wifiMode active --wifiBars 3 \
             --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100
-    else
-        xcrun simctl status_bar $udid override --time 9:41 2>/dev/null || true
     fi
+    xcrun simctl status_bar $udid override --time "$at" 2>/dev/null || true
     print -n -- $udid
 }
 

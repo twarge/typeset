@@ -63,11 +63,6 @@ IPAD_SHOTS=(
 # edge, in points (the sidebar opens 320 points wide).
 SIDEBAR_WIDTH=320
 
-# The status bar's clock with a fixed date, which an iPad shows beside the
-# time. simctl takes only this spelling: fractional seconds, and the zone
-# with a colon.
-STATUS_TIME=$(date -j -f %Y-%m-%dT%H:%M:%S 2026-01-13T09:41:00 +%Y-%m-%dT%H:%M:%S.000%z | sed -E 's/([0-9]{2})$/:\1/')
-
 # --- iPhone and iPad -----------------------------------------------------------
 
 if kit_wants iphone || kit_wants ipad; then
@@ -127,7 +122,6 @@ sim_shots() {
     local udid entry name document arguments look
     kit_step "Preparing $APP Screenshots ($type)"
     udid=$(kit_sim "$type")
-    xcrun simctl status_bar $udid override --time "$STATUS_TIME"
     kit_sim_install $udid $DERIVED/Build/Products/Debug-iphonesimulator/Typeset.app
     for look in $APPEARANCES; do
         # Switched with the app closed, and given time to finish redrawing:
