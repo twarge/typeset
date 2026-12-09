@@ -40,8 +40,8 @@ struct PlatformTextView: UIViewRepresentable {
     var onCompletionMove: (Int) -> Void
     var onCompletionAccept: () -> Void
     var onCompletionDismiss: () -> Void
-    var isHelpPresented: Bool
-    var onHelpDismiss: () -> Void
+    var isPopoverDismissible: Bool
+    var onPopoverDismiss: () -> Void
     var onShowFunctionHelp: (NSRange, CGPoint) -> Void
     var onShowSignatureHelp: (NSRange, CGPoint) -> Void
     var onGoToDefinition: (NSRange, CGPoint) -> Void
@@ -105,8 +105,8 @@ struct PlatformTextView: UIViewRepresentable {
             coordinator?.handleCompletionKey(action) == true
         }
         textView.isCompletionPresented = isCompletionPresented
-        textView.isHelpPresented = isHelpPresented
-        textView.onHelpDismiss = onHelpDismiss
+        textView.isPopoverDismissible = isPopoverDismissible
+        textView.onPopoverDismiss = onPopoverDismiss
         context.coordinator.textView = textView
         context.coordinator.applyHighlighting(to: textView, text: text)
         return textView
@@ -157,8 +157,8 @@ struct PlatformTextView: UIViewRepresentable {
                 coordinator?.handleCompletionKey(action) == true
             }
             packageTextView.isCompletionPresented = isCompletionPresented
-            packageTextView.isHelpPresented = isHelpPresented
-            packageTextView.onHelpDismiss = onHelpDismiss
+            packageTextView.isPopoverDismissible = isPopoverDismissible
+            packageTextView.onPopoverDismiss = onPopoverDismiss
         }
         context.coordinator.isPackageDropTargeted = $isPackageDropTargeted
         context.coordinator.updateFontSize(fontSize, in: textView)
@@ -1479,8 +1479,8 @@ struct PlatformTextView: UIViewRepresentable {
         var onPasteExternalFile: ((URL) -> String?)?
         var onCompletionKey: ((CompletionKeyAction) -> Bool)?
         var isCompletionPresented = false
-        var onHelpDismiss: (() -> Void)?
-        var isHelpPresented = false
+        var onPopoverDismiss: (() -> Void)?
+        var isPopoverDismissible = false
 
         /// Compiler diagnostics rendered inline. UITextView lays out (and
         /// scrolls) text in content-space sublayers, so decorations are overlay
@@ -1734,12 +1734,12 @@ struct PlatformTextView: UIViewRepresentable {
 
         override var keyCommands: [UIKeyCommand]? {
             guard isCompletionPresented else {
-                // Escape sends the help popover away. Like the list's keys
-                // below, the command exists only while there is help to
+                // Escape sends the help or error popover away. Like the list's
+                // keys below, the command exists only while there is one to
                 // dismiss — and not mid-composition, where Escape belongs to
                 // the input method.
-                guard isHelpPresented, markedTextRange == nil else { return super.keyCommands }
-                let dismiss = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissHelp))
+                guard isPopoverDismissible, markedTextRange == nil else { return super.keyCommands }
+                let dismiss = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissPopover))
                 dismiss.wantsPriorityOverSystemBehavior = true
                 return [dismiss] + (super.keyCommands ?? [])
             }
@@ -1777,8 +1777,8 @@ struct PlatformTextView: UIViewRepresentable {
             _ = onCompletionKey?(.dismiss)
         }
 
-        @objc private func dismissHelp() {
-            onHelpDismiss?()
+        @objc private func dismissPopover() {
+            onPopoverDismiss?()
         }
 
         /// A plain-text `UITextView` only offers Paste when the pasteboard

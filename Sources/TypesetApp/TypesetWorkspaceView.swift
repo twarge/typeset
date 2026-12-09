@@ -204,6 +204,14 @@ struct TypesetWorkspaceView: View {
     /// What the help dismissed with Escape was about. Each stays hidden until
     /// the caret leaves it; see `dismissLanguageHelp`.
     @State private var dismissedHelpSubjects: Set<TypstHelpSubject> = []
+    /// The error and warning popups dismissed with Escape or their close
+    /// button. Each stays away until it is fixed or gone to on purpose; see
+    /// `dismissCursorDiagnostic`.
+    @State private var diagnosticDismissals = TypstDiagnosticDismissals()
+    /// Where Next Issue or Previous Issue just put the caret. Help that pops
+    /// up there would cover the issue gone to see, so it counts as dismissed;
+    /// see `presentPassiveHelp`.
+    @State private var issueNavigationLocation: Int?
     @State private var languageRequestID = UUID()
     @State private var languageRequestTask: Task<Void, Never>?
     @State private var languageSyncTask: Task<Void, Never>?
@@ -512,7 +520,7 @@ struct TypesetWorkspaceView: View {
                     previewInSeparateWindow: previewInSeparateWindowBinding,
                     windowChromePreference: windowChromePreferenceBinding,
                     holdErrorPopupWhileEditing: $holdErrorPopupWhileEditing,
-                    showHelpAutomatically: showHelpAutomaticallyBinding,
+                    showHelpAutomatically: $showHelpAutomatically,
                     onDismiss: { isSettingsPresented = false }
                 )
             }
@@ -633,6 +641,19 @@ struct TypesetWorkspaceView: View {
                 // shows the source in its place.
                 if isDetached, selectedView == .preview {
                     selectedView = .both
+                }
+            }
+            .onChange(of: showHelpAutomatically) { _, isOn in
+                // However it was switched (toolbar, menu, Settings, another
+                // device): off takes down the popover help has up rather than
+                // leaving it until the caret next moves, and on brings up help
+                // for where the caret is.
+                if isOn {
+                    guard selectedFile?.isTextEditable == true, selectedView != .preview else { return }
+                    requestLanguageIntelligence(allowAutomaticCompletion: false)
+                } else if !isManualLanguageHelpPresented {
+                    signatureHelp = nil
+                    hoverInfo = nil
                 }
             }
             .onChange(of: syncScrolling) { _, isOn in
@@ -779,7 +800,7 @@ struct TypesetWorkspaceView: View {
             DiagnosticLogSlideOver(
                 entries: syncEntries + noticeEntries + logEntries,
                 isPresented: isLogPresented,
-                onSelectDiagnostic: seekToDiagnostic
+                onSelectDiagnostic: { seekToDiagnostic($0) }
             )
         }
     }
@@ -809,6 +830,7 @@ struct TypesetWorkspaceView: View {
                 sourceVisibilityToggle
                 scrollSyncToggle
                 previewVisibilityToggle
+                automaticHelpToggle
             }
             Button {
                 setFileSidebarPresented(!isFileSidebarPresented)
@@ -830,6 +852,7 @@ struct TypesetWorkspaceView: View {
             sourceVisibilityToggle
             scrollSyncToggle
             previewVisibilityToggle
+            automaticHelpToggle
             exportToolbarButton
             logsToolbarButton
         }
@@ -956,6 +979,18 @@ struct TypesetWorkspaceView: View {
                 selectedView = .source
             }
         }
+    }
+
+    /// Function help and documentation that pop up on their own as the caret
+    /// moves through code. Escape sends away one popover; this keeps them all
+    /// away until it is switched back on. The same setting as in Settings.
+    private var automaticHelpToggle: some View {
+        Toggle(isOn: $showHelpAutomatically) {
+            Label("Show Function Help Automatically", systemImage: "text.bubble")
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .help(showHelpAutomatically ? "Stop Showing Function Help Automatically" : "Show Function Help Automatically")
     }
 
     private var compactPreviewToggle: some View {
@@ -1312,6 +1347,9 @@ struct TypesetWorkspaceView: View {
             goToDefinition: { goToDefinition() },
             findReferences: { findReferences() },
             renameSymbol: { beginSymbolRename() },
+            goToNextIssue: { goToIssue(.next) },
+            goToPreviousIssue: { goToIssue(.previous) },
+            hasIssues: hasIssues,
             showCodeActions: { showCodeActions() },
             formatDocument: { formatSource(selectionOnly: false) },
             formatSelection: { formatSource(selectionOnly: true) },
@@ -1658,6 +1696,7 @@ struct TypesetWorkspaceView: View {
                     onCompletionAccept: acceptSelectedCompletion,
                     onCompletionDismiss: clearCompletions,
                     onHelpDismiss: dismissLanguageHelp,
+                    onDiagnosticDismiss: dismissCursorDiagnostic,
                     onShowFunctionHelp: showFunctionHelp,
                     onShowSignatureHelp: showSignatureHelp,
                     onGoToDefinition: { goToDefinition(at: $0) },
@@ -1673,6 +1712,7 @@ struct TypesetWorkspaceView: View {
                     onEditorInteraction: {
                         dismissManualLanguageHelp()
                         codeActions = []
+                        issueNavigationLocation = nil
                     },
                     onScrollFractionChange: handleEditorScrollFraction,
                     scrollRestore: SourceEditorScrollRestore(
@@ -1818,20 +1858,6 @@ struct TypesetWorkspaceView: View {
         } set: { preference in
             windowChromeRaw = preference.rawValue
             legacyDistractionFreeWindowChrome = preference.usesDistractionFreeChrome
-        }
-    }
-
-    /// Turning automatic help off also takes down the popover it has up,
-    /// rather than leaving it until the caret next moves.
-    private var showHelpAutomaticallyBinding: Binding<Bool> {
-        Binding {
-            showHelpAutomatically
-        } set: { isOn in
-            showHelpAutomatically = isOn
-            if !isOn, !isManualLanguageHelpPresented {
-                signatureHelp = nil
-                hoverInfo = nil
-            }
         }
     }
 
@@ -2619,7 +2645,9 @@ struct TypesetWorkspaceView: View {
             logEntries.removeAll()
             // A clean compile can still carry warnings — show those (and clear any
             // stale errors) rather than dropping all diagnostics.
-            mergeDiagnostics(compilerDiagnostics(from: preview.diagnosticsMessage))
+            let diagnostics = compilerDiagnostics(from: preview.diagnosticsMessage)
+            mergeDiagnostics(diagnostics)
+            diagnosticDismissals.forgetFixed(afterSuccessfulCompileReporting: diagnostics)
             scheduleLivePDFExport(preview.data)
             if !didForceInitialPreviewRecompile {
                 didForceInitialPreviewRecompile = true
@@ -3014,6 +3042,12 @@ struct TypesetWorkspaceView: View {
         in text: String
     ) {
         let subject = TypstHelpSubject(signature: signature, hover: hover, caret: location, in: text)
+        if let subject, location == issueNavigationLocation {
+            // Help that would cover the issue the caret was just taken to
+            // stays away until the caret leaves it, as after Escape.
+            dismissedHelpSubjects.insert(subject)
+            issueNavigationLocation = nil
+        }
         let isHidden = !showHelpAutomatically || subject.map(dismissedHelpSubjects.contains) ?? false
         signatureHelp = isHidden ? nil : signature
         hoverInfo = isHidden ? nil : hover
@@ -3043,6 +3077,15 @@ struct TypesetWorkspaceView: View {
         dismissManualLanguageHelp()
         signatureHelp = nil
         hoverInfo = nil
+    }
+
+    /// Escape (or the close button) on the caret line's error or warning. It
+    /// stays marked in the text, but its popup keeps away — on this line and
+    /// wherever the same message recurs in the file — until a compile shows
+    /// it fixed, or Next Issue goes to it.
+    private func dismissCursorDiagnostic() {
+        guard let diagnostic = cursorLineDiagnostic else { return }
+        diagnosticDismissals.dismiss(diagnostic)
     }
 
     private func showFunctionHelp(at range: NSRange) {
@@ -3828,11 +3871,37 @@ struct TypesetWorkspaceView: View {
         hoverInfo = nil
     }
 
+    /// Next Issue and Previous Issue: moves the caret to the next line (or
+    /// file) with an error or warning and shows its popup, even one that was
+    /// dismissed — going there asks to see it.
+    private func goToIssue(_ direction: TypstDiagnosticNavigator.Direction) {
+        let isEditingText = selectedFile?.isTextEditable == true
+        // From a file with no text of its own, start before the compile
+        // target's first line.
+        let file = isEditingText ? selectedPath : document.package.compileTargetPath
+        guard let target = TypstDiagnosticNavigator.target(
+            direction,
+            from: isEditingText ? sourceCaretLocation : -1,
+            in: file,
+            diagnostics: sourceDiagnostics.values.flatMap { $0 },
+            fileOrder: [document.package.compileTargetPath],
+            text: { $0 == selectedPath ? sourceText : document.package.text(for: $0) }
+        ) else { return }
+        diagnosticDismissals.restore(target)
+        activeEditParagraph = nil
+        issueNavigationLocation = clampedRange(target.range, in: document.package.text(for: target.file)).location
+        seekToDiagnostic(target, closingLog: false)
+    }
+
+    private var hasIssues: Bool {
+        sourceDiagnostics.values.contains { !$0.isEmpty }
+    }
+
     /// Jumps the editor to a diagnostic, opening its file first when needed.
     /// Travels the same reveal path as the preview seek: re-selecting a file
     /// resets it to the top after layout, so a caret written through the live
     /// binding here only survived by being deferred a run-loop turn.
-    private func seekToDiagnostic(_ diagnostic: TypstSourceDiagnostic) {
+    private func seekToDiagnostic(_ diagnostic: TypstSourceDiagnostic, closingLog: Bool = true) {
         if selectedView == .preview {
             selectedView = .source
         }
@@ -3845,6 +3914,7 @@ struct TypesetWorkspaceView: View {
             requestEditorReveal(target)
         }
         focusSourceEditor()
+        guard closingLog else { return }
         withAccessibleAnimation(.snappy(duration: 0.24)) {
             isLogPresented = false
         }
@@ -4047,7 +4117,8 @@ struct TypesetWorkspaceView: View {
         let caret = min(max(0, sourceCaretLocation), ns.length)
         let caretLine = ns.lineRange(for: NSRange(location: caret, length: 0))
         return diagnostics.first { diagnostic in
-            guard diagnostic.range.location <= ns.length else { return false }
+            guard diagnostic.range.location <= ns.length,
+                  !diagnosticDismissals.contains(diagnostic) else { return false }
             let safe = NSRange(
                 location: diagnostic.range.location,
                 length: min(diagnostic.range.length, ns.length - diagnostic.range.location)

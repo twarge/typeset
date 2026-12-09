@@ -112,6 +112,8 @@ struct SourceEditor: View {
     var onCompletionAccept: () -> Void = {}
     var onCompletionDismiss: () -> Void = {}
     var onHelpDismiss: () -> Void = {}
+    /// Sends away the popup for the caret line's error or warning.
+    var onDiagnosticDismiss: () -> Void = {}
     var onShowFunctionHelp: (NSRange) -> Void = { _ in }
     var onShowSignatureHelp: (NSRange) -> Void = { _ in }
     var onGoToDefinition: (NSRange) -> Void = { _ in }
@@ -159,6 +161,27 @@ struct SourceEditor: View {
         return signatureHelp?.signatures.isEmpty == false || hoverInfo?.text.isEmpty == false
     }
 
+    /// Whether the caret line's error or warning is on screen: in a callout
+    /// of its own, or across the top of the documentation panel. Signature
+    /// help covers it, like the lists do.
+    private var isDiagnosticPresented: Bool {
+        guard codeActions.isEmpty, referenceLocations.isEmpty, completions.isEmpty,
+              signatureHelp?.signatures.isEmpty != false else { return false }
+        return cursorDiagnostic != nil
+    }
+
+    /// Escape, or a popover's close button: sends away what the popover
+    /// shows — help, the caret line's error, or both when the documentation
+    /// panel carries the error.
+    private func dismissPopover() {
+        if isDiagnosticPresented {
+            onDiagnosticDismiss()
+        }
+        if isHelpPresented {
+            onHelpDismiss()
+        }
+    }
+
     /// The live value when there is one. `state` is passed as a plain argument
     /// — not behind `??`, which wouldn't evaluate it — so that `body` reads the
     /// `@State` every time: that read is what keeps this view subscribed to
@@ -201,8 +224,8 @@ struct SourceEditor: View {
             onCompletionMove: onCompletionMove,
             onCompletionAccept: onCompletionAccept,
             onCompletionDismiss: onCompletionDismiss,
-            isHelpPresented: isHelpPresented,
-            onHelpDismiss: onHelpDismiss,
+            isPopoverDismissible: isHelpPresented || isDiagnosticPresented,
+            onPopoverDismiss: dismissPopover,
             onShowFunctionHelp: { range, anchor in
                 setLanguageOverlayAnchor(anchor)
                 onShowFunctionHelp(range)
@@ -294,7 +317,8 @@ struct SourceEditor: View {
                     onReferenceSelected: onReferenceSelected,
                     onReferencesDismiss: onReferencesDismiss,
                     onCodeActionSelected: onCodeActionSelected,
-                    onCodeActionsDismiss: onCodeActionsDismiss
+                    onCodeActionsDismiss: onCodeActionsDismiss,
+                    onPopoverDismiss: dismissPopover
                 )
             }
         }
@@ -707,6 +731,8 @@ private struct SourceEditorLanguageOverlay: View {
     var onReferencesDismiss: () -> Void
     var onCodeActionSelected: (TypstCodeAction) -> Void
     var onCodeActionsDismiss: () -> Void
+    /// The close button on help and error popovers: the same as Escape.
+    var onPopoverDismiss: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
@@ -756,7 +782,7 @@ private struct SourceEditorLanguageOverlay: View {
                     // Tooltips (signature help, hover docs) outrank the error: the
                     // diagnostic stays visible via the line tint and underline.
                     calloutPanel(arrowX: arrowX, pointsUp: placeBelow, severity: cursorDiagnostic.severity) {
-                        diagnosticPanel(cursorDiagnostic.message)
+                        diagnosticPanel(cursorDiagnostic)
                     }
                 }
             }
@@ -796,7 +822,10 @@ private struct SourceEditorLanguageOverlay: View {
             // Size to the whole message so the popover never truncates: width is
             // fixed, height grows to fit the wrapped text.
             let width = min(CGFloat(360), availableWidth)
-            let textHeight = diagnosticMessageHeight(cursorDiagnostic.message, width: width - 20)
+            let textHeight = diagnosticMessageHeight(
+                cursorDiagnostic.message,
+                width: width - 10 - PopoverCloseButton.gutter
+            )
             return CGSize(
                 width: width,
                 height: min(textHeight + 16 + PopoverBubbleShape.arrowHeight, availableHeight)
@@ -1041,15 +1070,34 @@ private struct SourceEditorLanguageOverlay: View {
         .shadow(color: .black.opacity(0.16), radius: 16, x: 0, y: 7)
     }
 
-    private func diagnosticPanel(_ message: String) -> some View {
+    private func diagnosticPanel(_ diagnostic: TypstSourceDiagnostic) -> some View {
         // Same size, weight, and colour as the inline badge; no line limit so the
-        // full message wraps across as many lines as it needs.
-        Text(message)
+        // full message wraps across as many lines as it needs. The close button
+        // sits in a gutter of its own, which `panelSize` measures without.
+        Text(diagnostic.message)
             .font(.system(size: diagnosticFontSize, weight: .medium))
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
+            .padding(.leading, 10)
+            .padding(.trailing, PopoverCloseButton.gutter)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topTrailing) {
+                closeButton(on: diagnostic.severity, top: 5)
+            }
+    }
+
+    /// The close button for a popover's top-right corner, drawn to read on
+    /// the error red, the warning yellow, or the plain panel.
+    private func closeButton(on severity: TypstDiagnosticSeverity?, top: CGFloat) -> some View {
+        let tint: Color
+        switch severity {
+        case .error: tint = .white
+        case .warning: tint = .black.opacity(0.75)
+        default: tint = .secondary
+        }
+        return PopoverCloseButton(tint: tint, action: onPopoverDismiss)
+            .padding(.top, top)
+            .padding(.trailing, PopoverCloseButton.inset)
     }
 
     private func hoverPanel(
@@ -1059,21 +1107,34 @@ private struct SourceEditorLanguageOverlay: View {
         contentHeight: CGFloat
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            // The close button goes in the top-right corner: on the error's
+            // band when there is one, otherwise over the documentation, which
+            // keeps a gutter clear for it as it scrolls.
             if let diagnostic {
                 Text(diagnostic.message)
                     .font(.system(size: diagnosticFontSize, weight: .medium))
                     .foregroundStyle(diagnostic.severity == .error ? .white : .black)
-                    .padding(.horizontal, 10)
+                    .padding(.leading, 10)
+                    .padding(.trailing, PopoverCloseButton.gutter)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(diagnostic.severity == .error ? Self.systemRed : Self.systemYellow)
+                    .overlay(alignment: .topTrailing) {
+                        closeButton(on: diagnostic.severity, top: 5)
+                    }
             }
 
             ScrollView(.vertical) {
                 documentationView(text)
-                    .padding(.horizontal, 12)
+                    .padding(.leading, 12)
+                    .padding(.trailing, diagnostic == nil ? PopoverCloseButton.gutter : 12)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .overlay(alignment: .topTrailing) {
+                if diagnostic == nil {
+                    closeButton(on: nil, top: 7)
+                }
             }
 
             documentationLinkFooter(documentationURL)
@@ -1363,9 +1424,13 @@ private struct SourceEditorLanguageOverlay: View {
                         documentationView(signature.documentation)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.leading, 12)
+                .padding(.trailing, PopoverCloseButton.gutter)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .overlay(alignment: .topTrailing) {
+                closeButton(on: nil, top: 7)
             }
 
             documentationLinkFooter(help.documentationURL)
@@ -1583,6 +1648,36 @@ private struct SignatureDisplayLayout {
 // `Shape.path(in:)` can be called off the main actor, so the conformance must be
 // nonisolated — this is a pure value type, so that's safe. (Required because the
 // project compiles with default MainActor isolation.)
+/// The X in a help or error popover's top-right corner, which does what
+/// Escape does. A tap gesture rather than a `Button`, like the completion
+/// rows, so a click never takes focus from the editor.
+private struct PopoverCloseButton: View {
+    /// Space from the popover's right edge to the button.
+    static let inset: CGFloat = 5
+    /// Width the content beside the button keeps clear for it.
+    static let gutter: CGFloat = 26
+
+    var tint: Color
+    var action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(tint)
+            .frame(width: 18, height: 18)
+            .background(tint.opacity(isHovered ? 0.18 : 0), in: Circle())
+            .contentShape(Circle())
+            .onHover { isHovered = $0 }
+            .onTapGesture(perform: action)
+            .help("Close")
+            .accessibilityElement()
+            .accessibilityLabel("Close")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+    }
+}
+
 private nonisolated struct PopoverBubbleShape: Shape {
     static let arrowHeight: CGFloat = 9
     private static let arrowWidth: CGFloat = 18

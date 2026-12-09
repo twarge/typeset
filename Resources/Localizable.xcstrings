@@ -394,6 +394,9 @@
     "Next" : {
 
     },
+    "Next Issue" : {
+
+    },
     "Next Match" : {
 
     },
@@ -464,6 +467,9 @@
 
     },
     "Previous" : {
+
+    },
+    "Previous Issue" : {
 
     },
     "Previous Match" : {
@@ -623,6 +629,9 @@
 
     },
     "Status" : {
+
+    },
+    "Stop Showing Function Help Automatically" : {
 
     },
     "Symbol Name" : {

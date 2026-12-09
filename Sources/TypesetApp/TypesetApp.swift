@@ -150,6 +150,10 @@ struct TypesetCommandSet: Equatable {
     var goToDefinition: () -> Void
     var findReferences: () -> Void
     var renameSymbol: () -> Void
+    var goToNextIssue: () -> Void
+    var goToPreviousIssue: () -> Void
+    /// Whether the document has any errors or warnings to go to.
+    var hasIssues: Bool
     var showCodeActions: () -> Void
     var formatDocument: () -> Void
     var formatSelection: () -> Void
@@ -178,6 +182,7 @@ struct TypesetCommandSet: Equatable {
         lhs.documentURL == rhs.documentURL &&
         lhs.canExportPDFToDefaultLocation == rhs.canExportPDFToDefaultLocation &&
         lhs.canShrinkSelection == rhs.canShrinkSelection &&
+        lhs.hasIssues == rhs.hasIssues &&
         lhs.showLineNumbers == rhs.showLineNumbers
     }
 }
@@ -199,6 +204,7 @@ struct TypesetCommands: Commands {
     @AppStorage("preview.separateWindow") private var previewInSeparateWindow = false
     #endif
     @AppStorage("preview.syncScrolling") private var syncScrolling = true
+    @AppStorage("editor.showHelpAutomatically") private var showHelpAutomatically = true
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -344,6 +350,22 @@ struct TypesetCommands: Commands {
             }
             .keyboardShortcut("r", modifiers: [.command, .control])
             .disabled(commands == nil)
+
+            Divider()
+
+            // Goes to the issue and shows its popup, even one that was
+            // dismissed. Xcode's keys for the same.
+            Button("Next Issue") {
+                commands?.goToNextIssue()
+            }
+            .keyboardShortcut("'", modifiers: .command)
+            .disabled(commands?.hasIssues != true)
+
+            Button("Previous Issue") {
+                commands?.goToPreviousIssue()
+            }
+            .keyboardShortcut("\"", modifiers: .command)
+            .disabled(commands?.hasIssues != true)
         }
 
         CommandMenu("Insert") {
@@ -414,6 +436,9 @@ struct TypesetCommands: Commands {
             }
             .keyboardShortcut("l", modifiers: [.command, .option])
             .disabled(commands == nil)
+
+            // Also the speech-bubble button in the toolbar, and in Settings.
+            Toggle("Show Function Help Automatically", isOn: $showHelpAutomatically)
 
             Toggle("Show Line Numbers", isOn: Binding(
                 get: { commands?.showLineNumbers ?? false },

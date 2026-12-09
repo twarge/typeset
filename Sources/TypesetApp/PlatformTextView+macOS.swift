@@ -46,8 +46,8 @@ struct PlatformTextView: NSViewRepresentable {
     var onCompletionMove: (Int) -> Void
     var onCompletionAccept: () -> Void
     var onCompletionDismiss: () -> Void
-    var isHelpPresented: Bool
-    var onHelpDismiss: () -> Void
+    var isPopoverDismissible: Bool
+    var onPopoverDismiss: () -> Void
     var onShowFunctionHelp: (NSRange, CGPoint) -> Void
     var onShowSignatureHelp: (NSRange, CGPoint) -> Void
     var onGoToDefinition: (NSRange, CGPoint) -> Void
@@ -166,8 +166,8 @@ struct PlatformTextView: NSViewRepresentable {
         context.coordinator.onCompletionMove = onCompletionMove
         context.coordinator.onCompletionAccept = onCompletionAccept
         context.coordinator.onCompletionDismiss = onCompletionDismiss
-        context.coordinator.isHelpPresented = isHelpPresented
-        context.coordinator.onHelpDismiss = onHelpDismiss
+        context.coordinator.isPopoverDismissible = isPopoverDismissible
+        context.coordinator.onPopoverDismiss = onPopoverDismiss
         context.coordinator.onLanguageOverlayAnchorChange = onLanguageOverlayAnchorChange
         context.coordinator.updateScrollSync(scrollSync)
         // Typeset paints spelling indicators itself, but lets AppKit own the
@@ -300,8 +300,8 @@ struct PlatformTextView: NSViewRepresentable {
             onCompletionMove: onCompletionMove,
             onCompletionAccept: onCompletionAccept,
             onCompletionDismiss: onCompletionDismiss,
-            isHelpPresented: isHelpPresented,
-            onHelpDismiss: onHelpDismiss,
+            isPopoverDismissible: isPopoverDismissible,
+            onPopoverDismiss: onPopoverDismiss,
             onLanguageOverlayAnchorChange: onLanguageOverlayAnchorChange,
             isPackageDropTargeted: $isPackageDropTargeted
         )
@@ -477,8 +477,8 @@ struct PlatformTextView: NSViewRepresentable {
         var onCompletionMove: (Int) -> Void
         var onCompletionAccept: () -> Void
         var onCompletionDismiss: () -> Void
-        var isHelpPresented: Bool
-        var onHelpDismiss: () -> Void
+        var isPopoverDismissible: Bool
+        var onPopoverDismiss: () -> Void
         var onLanguageOverlayAnchorChange: (CGPoint) -> Void
         var isPackageDropTargeted: Binding<Bool>
         private var isApplyingHighlighting = false
@@ -530,8 +530,8 @@ struct PlatformTextView: NSViewRepresentable {
             onCompletionMove: @escaping (Int) -> Void,
             onCompletionAccept: @escaping () -> Void,
             onCompletionDismiss: @escaping () -> Void,
-            isHelpPresented: Bool,
-            onHelpDismiss: @escaping () -> Void,
+            isPopoverDismissible: Bool,
+            onPopoverDismiss: @escaping () -> Void,
             onLanguageOverlayAnchorChange: @escaping (CGPoint) -> Void,
             isPackageDropTargeted: Binding<Bool>
         ) {
@@ -556,8 +556,8 @@ struct PlatformTextView: NSViewRepresentable {
             self.onCompletionMove = onCompletionMove
             self.onCompletionAccept = onCompletionAccept
             self.onCompletionDismiss = onCompletionDismiss
-            self.isHelpPresented = isHelpPresented
-            self.onHelpDismiss = onHelpDismiss
+            self.isPopoverDismissible = isPopoverDismissible
+            self.onPopoverDismiss = onPopoverDismiss
             self.onLanguageOverlayAnchorChange = onLanguageOverlayAnchorChange
             self.isPackageDropTargeted = isPackageDropTargeted
         }
@@ -780,7 +780,7 @@ struct PlatformTextView: NSViewRepresentable {
         }
 
         func handleCompletionKey(_ event: NSEvent) -> Bool {
-            guard isCompletionPresented else { return handleHelpKey(event) }
+            guard isCompletionPresented else { return handlePopoverEscape(event) }
             switch event.keyCode {
             case 125:
                 onCompletionMove(1)
@@ -799,15 +799,15 @@ struct PlatformTextView: NSViewRepresentable {
             }
         }
 
-        /// A bare Escape sends the help popover away. Left alone while an
+        /// A bare Escape sends the help or error popover away. Left alone while an
         /// input method is composing, where Escape cancels the composition,
         /// and with a modifier held (Option-Escape is the system's completion
         /// list).
-        private func handleHelpKey(_ event: NSEvent) -> Bool {
-            guard isHelpPresented, event.keyCode == 53,
+        private func handlePopoverEscape(_ event: NSEvent) -> Bool {
+            guard isPopoverDismissible, event.keyCode == 53,
                   event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
                   textView?.hasMarkedText() != true else { return false }
-            onHelpDismiss()
+            onPopoverDismiss()
             return true
         }
 
