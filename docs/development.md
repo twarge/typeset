@@ -97,8 +97,8 @@ The screenshots in [screenshots/](screenshots/), which the README shows, are
 made by `Scripts/screenshots.sh`: the documents in
 `Scripts/screenshots/documents` on an iPhone and an iPad simulator and on the
 Mac, in light and dark. `make screenshots` runs it and installs the results as
-AVIF; the script's header lists its options and the shots still made by hand
-(the landscape iPad, and the two of a package in Finder). It needs ImageMagick
+AVIF; the script's header lists its options and the one shot still made by
+hand (a package in Finder). It needs ImageMagick
 (`brew install imagemagick`), and the Mac shots need Screen Recording
 permission, an unlocked screen, and the screen to themselves for a few seconds
 each.

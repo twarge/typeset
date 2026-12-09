@@ -36,9 +36,8 @@ import UIKit
 ///                                  the app brought to the front
 ///
 /// On the Mac the script hands the app the document itself, as Finder would.
-/// The app's own settings are launch arguments too: `-appearance.theme dark`,
-/// `-workspace.windowChrome none` (distraction-free mode) and
-/// `-workspace.splitBehavior automatic`.
+/// The app's own settings are launch arguments too: `-appearance.theme dark`
+/// and `-workspace.splitBehavior automatic`.
 ///
 /// Each is a launch argument, so it lasts for that run only and is never
 /// saved: the argument domain sits above the app's own settings.

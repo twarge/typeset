@@ -15,14 +15,9 @@
 # Scripts/screenshots/kit.sh has the rest: the options, where files go, and
 # what the Mac shots need. `make screenshots` runs it with --install.
 #
-# Three images in docs/screenshots are still made by hand, and have no dark
-# version; they are the ones the website had:
-#   - Typeset-iPad-Wide is in landscape, and nothing turns a simulator without
-#     a window in Xcode 27 (simctl cannot, and iPadOS ignores an app's own
-#     request). kit_frame already frames a landscape capture, for when
-#     something can.
-#   - Typeset-Document-Format and Typeset-Document-Show-Contents are of a
-#     package in Finder, and of Finder's Show Package Contents, not of Typeset.
+# One image in docs/screenshots is still made by hand, and has no dark
+# version: Typeset-Document-Format, the one the website had, is of a
+# package's contents in Finder, not of Typeset.
 #
 # The Mac's screen has to be unlocked for the Mac shots; the script stops
 # with a message if it is not.
@@ -53,7 +48,6 @@ MAC_SHOTS=(
     "Sidebar-Outline|Typeset.typeset|1020x904 -ScreenshotSidebar outline"
     "Sidebar-References|References.typeset|1020x904 -ScreenshotSidebar references"
     "Log|Warnings and Errors.typeset|920x520 -ScreenshotLog YES"
-    "DistractionFree|Typeset.typeset|1020x708 -workspace.windowChrome none"
     "Suggestion|Suggestion/Language server.typeset|650x400 -ScreenshotPanes source -ScreenshotCaret #tw -ScreenshotComplete YES"
     "Signature|Signature/Language server.typeset|700x600 -ScreenshotPanes source -ScreenshotCaret #figure("
 )

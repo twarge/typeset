@@ -401,8 +401,6 @@ struct DistractionFreeWindowChromeConfigurator: NSViewRepresentable {
         }
 
         private func isScreenPointInRevealArea(_ point: NSPoint, of window: NSWindow) -> Bool {
-            // A screenshot shows the chrome hidden, wherever the pointer is.
-            guard !ScreenshotMode.isOn else { return false }
             let frame = window.frame
             guard point.x >= frame.minX, point.x <= frame.maxX else { return false }
             // `NSRect.contains` excludes the max-Y edge — which is exactly the
