@@ -14,6 +14,10 @@ import Foundation
 enum FolderAccessStore {
     private static let defaultsKey = "folderAccess.bookmarks"
 
+    /// Posted when a grant is saved or removed, so the list in Settings,
+    /// which stays open beside the documents, keeps up.
+    static let didChangeNotification = Notification.Name("FolderAccessStore.didChange")
+
     /// Folders whose security scope has been activated. Scope is retained for
     /// the lifetime of the app so the directory watcher, file writes, and the
     /// spawned Typst process keep the grant; this set only prevents stacking
@@ -141,12 +145,14 @@ enum FolderAccessStore {
         var bookmarks = storedBookmarks()
         bookmarks[url.standardizedFileURL.path] = data
         UserDefaults.standard.set(bookmarks, forKey: defaultsKey)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
 
     private static func removeBookmark(for path: String) {
         var bookmarks = storedBookmarks()
         bookmarks.removeValue(forKey: path)
         UserDefaults.standard.set(bookmarks, forKey: defaultsKey)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
 
     private static func storedBookmarks() -> [String: Data] {

@@ -79,6 +79,18 @@ struct TypesetApp: App {
             #endif
         }
 
+        #if os(macOS)
+        // A window of its own, as on any Mac app: it stays open beside the
+        // documents, changes apply as they are made, and it closes like any
+        // window. The scene also puts Settings… (⌘,) in the app menu,
+        // available with no document open. It opens at this size the first
+        // time, and at the height it was last given after that.
+        Settings {
+            WorkspaceSettingsPane()
+        }
+        .defaultSize(width: 420, height: 560)
+        #endif
+
         #if os(iOS) || os(visionOS)
         DocumentGroupLaunchScene("Typeset") {
             // Use the plain `NewDocumentButton` (Apple's documented launch-scene
@@ -162,6 +174,8 @@ struct TypesetCommandSet: Equatable {
     var insertPythonScript: () -> Void
     var showLineNumbers: Bool
     var setShowLineNumbers: (Bool) -> Void
+    /// Settings… on iPadOS, a sheet over the document. The Mac's menu item
+    /// comes from the `Settings` scene.
     var showSettings: () -> Void
     /// The document these commands act on. Several of them read it (where an
     /// export goes, which bundle is compiled in place), and it is not state,
@@ -454,16 +468,16 @@ struct TypesetCommands: Commands {
         }
 
         // Settings… belongs in the app menu (after About), not the View menu.
-        // `.appSettings` is the standard placement on both macOS and iPadOS.
+        // On the Mac the `Settings` scene puts it there; iPadOS needs it
+        // added, opening the sheet over the document.
+        #if os(iOS) || os(visionOS)
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") {
                 commands?.showSettings()
             }
-            #if os(macOS)
-            .keyboardShortcut(",", modifiers: .command)
-            #endif
             .disabled(commands == nil)
         }
+        #endif
     }
 }
 

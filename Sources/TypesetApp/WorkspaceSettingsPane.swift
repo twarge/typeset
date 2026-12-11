@@ -16,25 +16,33 @@ import UIKit
 import QuickLook
 #endif
 
+/// The app's settings. On the Mac, the content of the Settings window (the
+/// `Settings` scene in `TypesetApp`), which stays open beside the documents
+/// and closes like any window. On iPad and iPhone, a sheet over a document,
+/// dismissed with Done.
+///
+/// Every setting is the app's, not one document's, so the pane reads and
+/// writes the defaults itself; document windows follow the same keys.
 struct WorkspaceSettingsPane: View {
-    @Binding var themePreference: ThemePreference
-    @Binding var splitBehavior: SplitBehavior
-    @Binding var tallSplitThreshold: Double
-    @Binding var imageInsertTemplate: String
-    @Binding var figureInsertTemplate: String
-    @Binding var tableInsertTemplate: String
-    @Binding var showLineNumbers: Bool
-    @Binding var spellCheckingEnabled: Bool
-    @Binding var spellCheckingIgnoresCommands: Bool
-    @Binding var autoExportPDFOnClose: Bool
-    @Binding var keepExportedPDFUpToDate: Bool
-    @Binding var updateReferencesOnRename: Bool
-    @Binding var previewRenderWarmupDelay: Double
-    @Binding var previewAutoRetriggerDelay: Double
-    @Binding var previewInSeparateWindow: Bool
-    @Binding var windowChromePreference: WindowChromePreference
-    @Binding var holdErrorPopupWhileEditing: Bool
-    @Binding var showHelpAutomatically: Bool
+    @AppStorage("appearance.theme") private var themePreferenceRaw = ThemePreference.system.rawValue
+    @AppStorage("workspace.splitBehavior") private var splitBehaviorRaw = SplitBehavior.sideBySide.rawValue
+    @AppStorage("workspace.tallSplitThreshold") private var tallSplitThreshold = 1.12
+    @AppStorage("sourceEditor.imageInsertTemplate") private var imageInsertTemplate = SourceEditorDropSnippet.defaultImageTemplate
+    @AppStorage("sourceEditor.figureInsertTemplate") private var figureInsertTemplate = SourceEditorDropSnippet.defaultFigureTemplate
+    @AppStorage("sourceEditor.tableInsertTemplate") private var tableInsertTemplate = SourceEditorDropSnippet.defaultTableTemplate
+    @AppStorage("sourceEditor.showLineNumbers") private var showLineNumbers = false
+    @AppStorage("sourceEditor.spellChecking") private var spellCheckingEnabled = true
+    @AppStorage("sourceEditor.spellCheckingIgnoresCommands") private var spellCheckingIgnoresCommands = true
+    @AppStorage("sourceEditor.updateReferencesOnRename") private var updateReferencesOnRename = true
+    @AppStorage("export.autoPDFOnClose") private var autoExportPDFOnClose = false
+    @AppStorage("export.keepPDFUpToDate") private var keepExportedPDFUpToDate = true
+    @AppStorage("preview.renderWarmupDelay") private var previewRenderWarmupDelay = 0.5
+    @AppStorage("preview.autoRetriggerDelay") private var previewAutoRetriggerDelay = 0.5
+    @AppStorage("preview.separateWindow") private var previewInSeparateWindow = false
+    @AppStorage("workspace.windowChrome") private var windowChromeRaw = WindowChromePreference.heavy.rawValue
+    @AppStorage("workspace.distractionFreeWindowChrome") private var legacyDistractionFreeWindowChrome = false
+    @AppStorage("editor.holdErrorPopupWhileEditing") private var holdErrorPopupWhileEditing = true
+    @AppStorage("editor.showHelpAutomatically") private var showHelpAutomatically = true
     // Shares the editor's persisted font-size key, so this control and any
     // open editor stay in sync.
     @AppStorage("sourceEditor.fontSize") private var editorFontSize = SourceEditorFont.defaultSize
@@ -44,12 +52,14 @@ struct WorkspaceSettingsPane: View {
     // The link button in the toolbar writes the same key.
     @AppStorage("preview.syncScrolling") private var syncScrolling = true
     #if os(macOS)
-    // Snapshot of the sandbox folder grants, refreshed when the pane appears and
-    // after each revoke so the list re-renders.
+    // Snapshot of the sandbox folder grants, refreshed when the pane appears
+    // and whenever a grant is added or revoked, so the list re-renders.
     @State private var grantedFolders: [String] = []
     #endif
     @State private var isShowingPackages = false
-    var onDismiss: () -> Void
+    /// Done, on iPad and iPhone. The Mac's Settings window has no Done: it
+    /// closes like any other window.
+    var onDismiss: () -> Void = {}
 
     var body: some View {
         #if os(iOS) || os(visionOS)
@@ -74,36 +84,25 @@ struct WorkspaceSettingsPane: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #else
-        VStack(spacing: 0) {
-            ScrollView {
-                settingsContent
-                    .padding(20)
-            }
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("Done", action: onDismiss)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+        ScrollView {
+            settingsContent
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 420, height: 560)
+        // The width is the column the controls were laid out for; the
+        // height is the reader's (the window opens at the scene's default
+        // size, see `TypesetApp`).
+        .frame(width: 420)
+        .frame(minHeight: 320, maxHeight: .infinity)
+        .background(VerticallyResizableWindow())
+        // Document windows apply the theme too, but this window can be open
+        // with none of them.
+        .background(AppAppearanceConfigurator(themePreference: themePreference))
         #endif
     }
 
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            #if os(macOS)
-            HStack(spacing: 10) {
-                Image(systemName: "gearshape")
-                Text("Settings")
-                    .font(.headline)
-            }
-            #endif
-
             VStack(alignment: .leading, spacing: 10) {
                 Text("Editor")
                     .font(.subheadline.weight(.semibold))
@@ -160,7 +159,7 @@ struct WorkspaceSettingsPane: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Theme")
                         .font(.subheadline)
-                    Picker("Theme", selection: $themePreference) {
+                    Picker("Theme", selection: themePreferenceBinding) {
                         ForEach(ThemePreference.allCases) { preference in
                             Text(preference.title)
                                 .tag(preference)
@@ -173,7 +172,7 @@ struct WorkspaceSettingsPane: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Split Layout")
                         .font(.subheadline)
-                    Picker("Split Layout", selection: $splitBehavior) {
+                    Picker("Split Layout", selection: splitBehaviorBinding) {
                         ForEach(SplitBehavior.allCases) { behavior in
                             Label(behavior.title, systemImage: behavior.symbolName)
                                 .tag(behavior)
@@ -351,11 +350,41 @@ struct WorkspaceSettingsPane: View {
         }
     }
 
+    private var themePreference: ThemePreference {
+        ThemePreference(rawValue: themePreferenceRaw) ?? .system
+    }
+
+    private var themePreferenceBinding: Binding<ThemePreference> {
+        Binding {
+            themePreference
+        } set: { preference in
+            themePreferenceRaw = preference.rawValue
+        }
+    }
+
+    private var splitBehaviorBinding: Binding<SplitBehavior> {
+        Binding {
+            splitBehavior
+        } set: { behavior in
+            splitBehaviorRaw = behavior.rawValue
+        }
+    }
+
+    private var splitBehavior: SplitBehavior {
+        SplitBehavior(rawValue: splitBehaviorRaw) ?? .sideBySide
+    }
+
     private var distractionFreeModeBinding: Binding<Bool> {
-        Binding(
-            get: { windowChromePreference.usesDistractionFreeChrome },
-            set: { windowChromePreference = $0 ? .none : .heavy }
-        )
+        Binding {
+            WindowChromePreference.stored(
+                raw: windowChromeRaw,
+                legacyDistractionFree: legacyDistractionFreeWindowChrome
+            ).usesDistractionFreeChrome
+        } set: { isOn in
+            let preference: WindowChromePreference = isOn ? .none : .heavy
+            windowChromeRaw = preference.rawValue
+            legacyDistractionFreeWindowChrome = preference.usesDistractionFreeChrome
+        }
     }
 
     #if os(macOS)
@@ -409,9 +438,42 @@ struct WorkspaceSettingsPane: View {
             }
         }
         .onAppear { grantedFolders = FolderAccessStore.grantedPaths() }
+        // Granted from a document while this window is open: switching on
+        // Export PDF on Close above asks for one, for instance.
+        .onReceive(NotificationCenter.default.publisher(for: FolderAccessStore.didChangeNotification)) { _ in
+            grantedFolders = FolderAccessStore.grantedPaths()
+        }
     }
     #endif
 }
+
+#if os(macOS)
+/// SwiftUI makes a Settings window fixed-size, whatever its content allows.
+/// This one's list is long, so it can be made taller or shorter: this puts
+/// back the window's resize handle, and the content's frame (a fixed width,
+/// a range of heights) keeps the resizing vertical.
+private struct VerticallyResizableWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        WindowView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? WindowView)?.makeWindowResizable()
+    }
+
+    final class WindowView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            makeWindowResizable()
+        }
+
+        func makeWindowResizable() {
+            guard let window, !window.styleMask.contains(.resizable) else { return }
+            window.styleMask.insert(.resizable)
+        }
+    }
+}
+#endif
 
 /// Points from a new document's sample content to the setting that turns it
 /// off. Shown on the Settings button, and only while the document still holds

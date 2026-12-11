@@ -116,4 +116,15 @@ enum WindowChromePreference: String {
     var usesDistractionFreeChrome: Bool {
         self == .none
     }
+
+    /// The choice stored in `workspace.windowChrome` (`raw`). Until that key
+    /// is first written, the older `workspace.distractionFreeWindowChrome`
+    /// switch (`legacyDistractionFree`) still decides.
+    static func stored(raw: String, legacyDistractionFree: Bool) -> WindowChromePreference {
+        if UserDefaults.standard.object(forKey: "workspace.windowChrome") == nil,
+           legacyDistractionFree {
+            return .none
+        }
+        return WindowChromePreference(rawValue: raw) ?? .heavy
+    }
 }

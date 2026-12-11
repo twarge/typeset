@@ -113,6 +113,8 @@ struct TypesetWorkspaceView: View {
 
     #if os(macOS)
     @Environment(\.undoManager) private var documentUndoManager
+    // Settings is a window of its own on the Mac (the `Settings` scene).
+    @Environment(\.openSettings) private var openSettings
     #else
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -246,7 +248,11 @@ struct TypesetWorkspaceView: View {
     @State private var handledEditorRequests = HandledEditorRequests()
     @State private var pendingFileTreeEdit: FileTreeEditingTarget?
     @State private var isImporterPresented = false
+    #if os(iOS) || os(visionOS)
+    // A sheet on iPad and iPhone; the Mac opens its Settings window instead
+    // (see `presentSettings`).
     @State private var isSettingsPresented = false
+    #endif
     @State private var isFindReplacePresented = false
     @State private var findFocusRequest = 0
     @State private var findText = ""
@@ -501,29 +507,11 @@ struct TypesetWorkspaceView: View {
             // (the system default) otherwise.
             .toolbarBackgroundVisibility(macOSChromeHidden ? .hidden : .automatic, for: .windowToolbar)
             #endif
+            #if os(iOS) || os(visionOS)
             .sheet(isPresented: $isSettingsPresented) {
-                WorkspaceSettingsPane(
-                    themePreference: themePreferenceBinding,
-                    splitBehavior: splitBehaviorBinding,
-                    tallSplitThreshold: $tallSplitThreshold,
-                    imageInsertTemplate: $imageInsertTemplate,
-                    figureInsertTemplate: $figureInsertTemplate,
-                    tableInsertTemplate: $tableInsertTemplate,
-                    showLineNumbers: $showLineNumbers,
-                    spellCheckingEnabled: $spellCheckingEnabled,
-                    spellCheckingIgnoresCommands: $spellCheckingIgnoresCommands,
-                    autoExportPDFOnClose: $autoExportPDFOnClose,
-                    keepExportedPDFUpToDate: $keepExportedPDFUpToDate,
-                    updateReferencesOnRename: $updateReferencesOnRename,
-                    previewRenderWarmupDelay: $previewRenderWarmupDelay,
-                    previewAutoRetriggerDelay: $previewAutoRetriggerDelay,
-                    previewInSeparateWindow: previewInSeparateWindowBinding,
-                    windowChromePreference: windowChromePreferenceBinding,
-                    holdErrorPopupWhileEditing: $holdErrorPopupWhileEditing,
-                    showHelpAutomatically: $showHelpAutomatically,
-                    onDismiss: { isSettingsPresented = false }
-                )
+                WorkspaceSettingsPane(onDismiss: { isSettingsPresented = false })
             }
+            #endif
             .sheet(item: $pendingSymbolRename) { request in
                 RenameSymbolSheet(originalName: request.preparation.placeholder) { newName in
                     performSymbolRename(request, newName: newName)
@@ -681,10 +669,14 @@ struct TypesetWorkspaceView: View {
                 syncLanguageServiceDebugLogging()
             }
             #if os(macOS)
-            // The setting is shared by every window; only the one whose
-            // Settings sheet flipped it asks, so a single panel appears.
+            // Switched on in the Settings window, which belongs to no
+            // document: each open document asks for the folder its PDF goes
+            // to, if it has no grant for it yet. A grant made for another
+            // document first is checked for again before asking, so a
+            // folder is asked for once. The setting isn't synced between
+            // devices, so only that switch sets this off.
             .onChange(of: autoExportPDFOnClose) { _, isOn in
-                if isOn, isSettingsPresented {
+                if isOn {
                     requestExportOnCloseFolderAccessIfNeeded(userInitiated: true)
                 }
             }
@@ -1018,7 +1010,7 @@ struct TypesetWorkspaceView: View {
 
     private var settingsToolbarButton: some View {
         Button {
-            isSettingsPresented = true
+            presentSettings()
         } label: {
             Label("Settings", systemImage: "gearshape")
         }
@@ -1029,7 +1021,17 @@ struct TypesetWorkspaceView: View {
     private func handleSampleContentTipAction(_ action: Tips.Action) {
         guard action.id == SampleContentTip.openSettingsActionID else { return }
         sampleContentTip.invalidate(reason: .actionPerformed)
+        presentSettings()
+    }
+
+    /// The Settings window on the Mac, which stays open beside the
+    /// documents; a sheet over this document on iPad and iPhone.
+    private func presentSettings() {
+        #if os(macOS)
+        openSettings()
+        #else
         isSettingsPresented = true
+        #endif
     }
 
     private var sampleContentTip: SampleContentTip { SampleContentTip() }
@@ -1358,7 +1360,7 @@ struct TypesetWorkspaceView: View {
             insertPythonScript: insertPythonScript,
             showLineNumbers: showLineNumbers,
             setShowLineNumbers: { showLineNumbers = $0 },
-            showSettings: { isSettingsPresented = true },
+            showSettings: { presentSettings() },
             documentURL: fileURL
         )
     }
@@ -1502,23 +1504,16 @@ struct TypesetWorkspaceView: View {
         #endif
     }
 
-    /// Turns the mode on or off from this window (the View menu, Settings).
-    /// The setting is every window's, but having asked for it here, this
+    /// Turns the mode on or off from this window (the View menu). The
+    /// setting is every window's, but having asked for it here, this
     /// document's preview comes up in its window even if it was hidden.
+    /// Settings, a window of no document's, only switches the setting.
     private func setPreviewInSeparateWindow(_ isOn: Bool) {
         guard previewInSeparateWindow != isOn else { return }
         previewInSeparateWindow = isOn
         if isOn, selectedView != .both {
             selectedView = .both
             refreshPreview()
-        }
-    }
-
-    private var previewInSeparateWindowBinding: Binding<Bool> {
-        Binding {
-            previewInSeparateWindow
-        } set: { isOn in
-            setPreviewInSeparateWindow(isOn)
         }
     }
 
@@ -1821,11 +1816,10 @@ struct TypesetWorkspaceView: View {
     }
 
     private var windowChromePreference: WindowChromePreference {
-        if UserDefaults.standard.object(forKey: "workspace.windowChrome") == nil,
-           legacyDistractionFreeWindowChrome {
-            return .none
-        }
-        return WindowChromePreference(rawValue: windowChromeRaw) ?? .heavy
+        WindowChromePreference.stored(
+            raw: windowChromeRaw,
+            legacyDistractionFree: legacyDistractionFreeWindowChrome
+        )
     }
 
     private var isDistractionFreeWindowChrome: Bool {
@@ -1834,31 +1828,6 @@ struct TypesetWorkspaceView: View {
 
     private var canSetCompileTarget: Bool {
         fileURL?.pathExtension.lowercased() != "typ"
-    }
-
-    private var themePreferenceBinding: Binding<ThemePreference> {
-        Binding {
-            themePreference
-        } set: { preference in
-            themePreferenceRaw = preference.rawValue
-        }
-    }
-
-    private var splitBehaviorBinding: Binding<SplitBehavior> {
-        Binding {
-            splitBehavior
-        } set: { behavior in
-            splitBehaviorRaw = behavior.rawValue
-        }
-    }
-
-    private var windowChromePreferenceBinding: Binding<WindowChromePreference> {
-        Binding {
-            windowChromePreference
-        } set: { preference in
-            windowChromeRaw = preference.rawValue
-            legacyDistractionFreeWindowChrome = preference.usesDistractionFreeChrome
-        }
     }
 
     private func splitOrientation(for size: CGSize) -> SplitOrientation {
