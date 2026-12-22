@@ -2,41 +2,33 @@
 
 [![CI](https://github.com/twarge/typeset/actions/workflows/ci.yml/badge.svg)](https://github.com/twarge/typeset/actions/workflows/ci.yml)
 
-These notes were the README until the README became Typeset's page on
-[twarge.com/typeset](https://twarge.com/typeset).
-
-Typeset is a document-based SwiftUI app for macOS, iOS and visionOS that opens `.typeset` package folders. A package is just a directory with a `.typeset` extension containing one or more Typst source files plus images and other compilation assets.
+Typeset uses SwiftUI’s `DocumentGroup` to read and write `.typeset` packages on macOS, iOS and visionOS. Each package is a directory containing Typst source files, images and other assets. The README also serves as the app page on [twarge.com/typeset](https://twarge.com/typeset).
 
 ## License
 
-Typeset's source code is licensed under the Apache License 2.0. See [LICENSE](../LICENSE) for the full license text.
+Typeset uses the Apache License 2.0. See [LICENSE](../LICENSE).
 
-## What Exists
+## Workspace
 
-- A shared `TypesetCore` framework and a multiplatform SwiftUI `Typeset` app target.
-- `DocumentGroup` support for reading and writing `.typeset` folder packages.
-- A sidebar with the package's files, the document outline, figures, references, and search across files.
-- A source editor with syntax highlighting, completion, inline diagnostics, function help, go to definition, rename, formatting, and find and replace, all backed by Typst's own language tooling.
-- A live preview of the compiled PDF beside the code, drawn with PDFKit. On macOS, View > Preview in Separate Window moves it to a window of its own.
-- Jumping between the two: click the preview to put the caret on the source that drew that spot, or ⌘-click the source to see where it came out on the page.
-- The code and the preview scroll together, whichever one is being scrolled, in one window or two. The link button in the toolbar, View > Scroll Code and Preview Together, and Settings turn it off.
-- PDF export through the embedded Typst compiler.
-- The compiler as a system verb: a `Compile Typst` App Intent for Shortcuts
-  (source text in, a PDF file out — on iOS too), and a macOS Service,
-  `Compile Typst to PDF`, that other apps can call with Typst text on a
-  pasteboard and get PDF data back. Calcium's Typeset PDF command uses the
-  service when Typeset is installed.
-- Typst checked in as a Git submodule at `Vendor/typst`.
+The sidebar lists files, headings, figures and references and supports search across files. The editor uses Typst’s language tooling for syntax highlighting, completion, inline diagnostics, function help, go to definition, rename, formatting and find and replace.
+
+PDFKit displays the compiled PDF beside the editor. On macOS, choose View > Preview in Separate Window to move it to its own window. Scrolling stays in sync in either layout. To turn it off, use the toolbar link button, View > Scroll Code and Preview Together or Settings.
 
 ## Typst Integration
 
-Typst is compiled into the app. `Vendor/typeset-lang-ffi` is a small Rust crate that wraps the compiler and language tooling from the `Vendor/typst` submodule behind a C interface; the Xcode project builds it into `Vendor/TypesetLang.xcframework`, which `TypesetCore` links on both macOS and iOS. Preview, PDF export, the Shortcuts intent, and the macOS Service all compile through it, so the app runs no helper process and bundles no `typst` binary.
+The Rust crate in `Vendor/typeset-lang-ffi` exposes the compiler and language tools from the `Vendor/typst` Git submodule through a C interface. Xcode builds the crate into `Vendor/TypesetLang.xcframework`. Both macOS and iOS link it through `TypesetCore`, so preview, PDF export, Shortcuts and the macOS Service all compile in-process without a helper or a separate `typst` executable.
 
-Typeset hands the compiler an app-owned local package directory and package cache directory. That lets `#import "@preview/package:version"` work like it does in the Typst CLI: locally installed packages are checked first, and missing Typst Universe packages are downloaded into Typeset's cache on first use. These directories live under `Application Support/Typeset/Typst/Packages` in the app's container.
+### Package lookup
 
-The packages the sample document imports, and everything they import in turn, ship in `Resources/TypstPackages` exactly as published and are copied into the cache before the first compile, so a new document renders offline. `Scripts/fetch-bundled-packages.sh` refreshes them; run it after changing the sample document's imports. Each package keeps its own license (CeTZ is LGPL-3.0-or-later), listed with source links in `Resources/Acknowledgements/TypstPackages-NOTICE.txt`. Settings > Typst Packages lists every installed package with its license and sources, and can replace one with a user's modified copy by placing it in the local package directory, which the compiler reads first.
+Typeset keeps local packages and its cache under `Application Support/Typeset/Typst/Packages` in the app container. As in the Typst CLI, `#import "@preview/package:version"` checks local packages first. If the package is missing from both directories, Typeset downloads it from Typst Universe and caches it.
+
+New documents render offline because Typeset copies the sample’s packages and their dependencies from `Resources/TypstPackages` into the cache before the first compile. Run `Scripts/fetch-bundled-packages.sh` after changing the sample’s imports.
+
+Typeset ships each package as published, under its own license (LGPL-3.0-or-later for CeTZ). `Resources/Acknowledgements/TypstPackages-NOTICE.txt` lists licenses and source links. Settings > Typst Packages shows this information for each installed package. Replacing a package there puts the modified copy in the local directory so it takes precedence over the cached version.
 
 ## System Integration
+
+The `Compile Typst` App Intent takes source text and returns a PDF file, including on iOS. On macOS, other apps can pass Typst text to the `Compile Typst to PDF` Service on a pasteboard and read back PDF data. Calcium’s Typeset PDF command uses this Service when Typeset is installed.
 
 - **Extensions (macOS):** `TypesetQuickLook` previews documents, `TypesetThumbnail` draws the first page as the Finder icon, and `TypesetSpotlight` gives Spotlight the text inside a package.
 - **Shortcuts:** `Intents.swift` and `DocumentIntents.swift` offer Compile Typst, Export Typst File as PDF and Create Typst File, plus a Focus filter that turns on distraction-free mode.
@@ -49,41 +41,44 @@ The packages the sample document imports, and everything they import in turn, sh
 
 ## Preview Architecture
 
-The preview is the PDF itself, shown with PDFKit. There is no web view and no intermediate HTML.
+### Rendering and navigation
 
-1. `TypstRenderer.previewPDF(package:)` compiles the package in-process and returns a `PDFPreview`: the PDF data, plus `sourceRects`, one page rectangle for every glyph, shape and image together with the source range that drew it. The rectangles come from the compiler's own laid-out frames (`render_source_rects` in `Vendor/typeset-lang-ffi`).
-2. `PDFPreviewView` hosts two `PDFView`s. A new result is loaded into the hidden one, given the visible one's zoom and scroll position, left to render for the warm-up delay, and only then swapped to the front, so the page neither flashes nor jumps while typing.
-3. A click in the preview is looked up in the rectangles and becomes a `SourceRange`; `TypesetWorkspaceView` selects that file and range in the editor.
-4. ⌘-click in the source goes the other way: `PreviewSourceLocator` finds where that offset was drawn, and the preview scrolls there and marks the spot.
-5. Scrolling the two together uses the same rectangles. `PreviewScrollMap` (in `TypesetCore`) groups them into lines of text and keeps the ones that run down the document in the order they were written, which leaves out what is drawn out of order: the outline, running headers, footnotes. A page set in columns is taken as one piece. Between those landmarks the source and the pages move in step, so the map reads both ways, and the line being matched is the middle of each view, moving to the very top and bottom as either end is reached. `PreviewScrollSync` connects the editor's and the preview's scroll views directly, so a tick of the trackpad never passes through SwiftUI state. Each view reports only scrolling the user did or asked for; the one being scrolled leads and the other follows, and after a recompile the preview goes back to where the editor is if the editor led last.
+`TypstRenderer.previewPDF(package:)` returns a `PDFPreview` containing PDF data and `sourceRects`. For each glyph, shape and image, `render_source_rects` in `Vendor/typeset-lang-ffi` reads the compiler’s laid-out frames and pairs a rectangle on the page with the source range that produced it.
 
-`TypesetCore` still carries the pipeline this replaced: `TypstRenderer.preview(package:)` and `PreviewHTMLBuilder`, which rendered SVG pages into HTML for a WebKit view. Nothing in the app uses it any more; only its tests do.
+`PDFPreviewView` uses two `PDFView` instances to prevent flashes and jumps as you type. It loads the new PDF into the hidden view, copies the visible view’s zoom and scroll position, then waits for the warm-up delay before swapping views. The delay gives PDFKit time to draw the new pages.
+
+- Click the PDF to look up a `SourceRange` in the rectangles. `TypesetWorkspaceView` selects the corresponding file and range in the editor.
+- ⌘-click the source to have `PreviewSourceLocator` find the rectangle for that offset. The preview scrolls to it and marks the spot.
+
+### Synchronized scrolling
+
+`PreviewScrollMap` in `TypesetCore` groups the rectangles into lines. It keeps lines whose page positions follow source order, skipping out-of-order content such as the outline, running headers and footnotes. It treats a multicolumn page as a single unit.
+
+The map interpolates between these positions in either direction. It normally aligns the centers of the views. Near the start or end of the document, the alignment point shifts toward the top or bottom so both views reach the edge together.
+
+`PreviewScrollSync` connects the scroll views directly to keep trackpad events out of SwiftUI state. Each view reports only user-initiated scrolling, so the follower’s updates don’t feed back into the leading view. If the editor led the last scroll, the preview realigns with it after compilation.
+
+### Legacy preview
+
+PDFKit displays the PDF directly. Only tests still use the old WebKit pipeline in `TypesetCore`, where `TypstRenderer.preview(package:)` and `PreviewHTMLBuilder` embedded SVG pages in HTML.
 
 ## Development
 
-Open `Typeset.xcodeproj` and press Run — that is the build system, in its
-entirety. Xcode builds its own dependencies: the `TypesetCore` target's first
-build phase produces `TypesetLang.xcframework` from the Rust FFI crate. It
-checks out the pinned `Vendor/typst` submodule and installs the Apple Rust
-targets on first use, so a fresh clone needs no terminal step beyond having
-`cargo` installed (rustup's `~/.cargo/bin`, or anywhere on `PATH`).
+Install `cargo` in rustup’s `~/.cargo/bin` or anywhere on `PATH`. Open `Typeset.xcodeproj` and press Run.
 
-`make` is the same build from the command line (plain `xcodebuild`, no
-overrides):
+The first build phase of `TypesetCore` builds `TypesetLang.xcframework` from the Rust FFI crate. On the first run it also checks out the pinned `Vendor/typst` submodule and installs the Apple Rust targets.
+
+The Makefile runs `xcodebuild` without overrides.
 
 ```sh
-make          # macOS app
+make              # Build the macOS app
+make ios          # Build for iOS Simulator
+make clean        # Clean both platforms
+make icons        # Regenerate the checked-in icon artwork
+make screenshots  # Regenerate README screenshots
 ```
 
-```sh
-make ios      # iOS Simulator
-```
-
-`make icons` regenerates the checked-in icon artwork; `make screenshots`
-remakes the README's screenshots (see [Screenshots](#screenshots)); `make clean`
-cleans both platforms. Releases are the App Store workflow
-(`.github/workflows/appstore.yml`), which archives and uploads both apps
-with the same xcodebuild invocations.
+See [Screenshots](#screenshots) for capture requirements. The App Store workflow (`.github/workflows/appstore.yml`) uses the same `xcodebuild` commands to archive and upload both apps.
 
 The project contains a unified multiplatform `Typeset` app target, the shared
 `TypesetCore` framework with its `TypesetCoreTests`, and three macOS
@@ -93,21 +88,12 @@ UI is hosted on macOS, iOS and visionOS.
 
 ## Screenshots
 
-The screenshots in [screenshots/](screenshots/), which the README shows, are
-made by `Scripts/screenshots.sh`: the documents in
-`Scripts/screenshots/documents` on an iPhone and an iPad simulator and on the
-Mac, in light and dark. `make screenshots` runs it and installs the results as
-AVIF; the script's header lists its options and the one shot still made by
-hand (a package in Finder). It needs ImageMagick
-(`brew install imagemagick`), and the Mac shots need Screen Recording
-permission, an unlocked screen, and the screen to themselves for a few seconds
-each.
+1. Install ImageMagick with `brew install imagemagick`. For Mac captures, grant Screen Recording permission and unlock the screen.
+2. Run `make screenshots`. Leave the Mac screen undisturbed for a few seconds per capture. `Scripts/screenshots.sh` opens the documents in `Scripts/screenshots/documents` on the Mac and in iPhone and iPad simulators. It captures light and dark appearances and saves the README images as AVIF in [screenshots/](screenshots/).
+3. Capture the Finder package screenshot by hand. The script header describes that shot and lists the script options.
 
-The app takes launch arguments for it, honoured only with `-ScreenshotMode YES`:
-see `Sources/TypesetApp/ScreenshotMode.swift`.
-`Scripts/screenshots/documents/Typeset.typeset` holds the sample a new document
-starts with (`DocumentPackage.defaultFiles()`); copy it across when the sample
-changes.
+Typeset accepts screenshot launch arguments only with `-ScreenshotMode YES`. See `Sources/TypesetApp/ScreenshotMode.swift`.
 
-The scripts in `Scripts/screenshots/` are Twarge's shared screenshot kit, the
-same in every app: change `kit.sh` in one app and copy it to the others.
+When the new-document sample in `DocumentPackage.defaultFiles()` changes, copy the updated sample to `Scripts/screenshots/documents/Typeset.typeset`.
+
+Twarge apps share the scripts in `Scripts/screenshots/`. If you edit `kit.sh` in one app, copy the changes to the others.

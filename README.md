@@ -6,18 +6,24 @@
   </a>
 </p>
 
-Typeset writes and compiles [Typst](https://typst.app) documents on Mac, iPad and iPhone, with a built-in language server and the whole [universe of packages](https://typst.app/universe/). It is free and open source, and always will be. It needs macOS, iPadOS or iOS 27, or visionOS 27. Typeset is unaffiliated with Typst.
+Write and compile [Typst](https://typst.app) documents on Mac, iPad and iPhone. Typeset includes a language server and can import packages from [Typst Universe](https://typst.app/universe/).
+
+Typeset is free and open source, and always will be. It requires macOS 27, iPadOS 27, iOS 27 or visionOS 27. Typeset is unaffiliated with Typst.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/Typeset-macOS-dark.avif">
   <img src="docs/screenshots/Typeset-macOS.avif" alt="Typeset on macOS">
 </picture>
 
-Source and a live PDF preview, side by side. Click the preview to jump to the source, scroll the two together, or give the preview its own window. Export, share or print the PDF, or keep an exported copy up to date as you write.
+The live PDF preview sits beside your source. Click anywhere in the PDF to jump to the corresponding code, or ⌘-click the code to see where it appears on the page. The two views scroll together, even if you move the preview to a separate window on Mac.
+
+Export, share or print the PDF. You can also have Typeset update an exported copy as you write.
 
 ## Language server
 
-Completions as you type, your own `#let` bindings and packages included. Parameters, types and documentation as you call a function. Go to definition, find references, rename, format and Quick Actions.
+As you type, Typeset suggests completions for your own `#let` bindings and imported packages. When you call a function, you can see its parameters, types and documentation.
+
+Jump to a definition, find references, rename a symbol, format your code or apply Quick Actions.
 
 <div style="display:flex; flex-wrap:wrap; gap:1em; justify-content:center; align-items:flex-start; margin:1.5em 0;">
   <figure style="flex:1 1 16em; max-width:22em; margin:0;">
@@ -38,7 +44,7 @@ Completions as you type, your own `#let` bindings and packages included. Paramet
 
 ## Sidebar
 
-Files, outline, figures, labels with every reference to them, and find and replace across files. Drag files in, out and around, and drop images straight into the source.
+Use the sidebar to browse files, jump to headings and figures, or find every reference to a label. You can search and replace across files, drag files into or out of the package, rearrange them and drop images directly into the source.
 
 <div style="display:flex; flex-wrap:wrap; gap:1em; justify-content:center; align-items:flex-start; margin:1.5em 0;">
   <figure style="flex:1 1 9em; max-width:11em; margin:0;">
@@ -66,7 +72,7 @@ Files, outline, figures, labels with every reference to them, and find and repla
 
 ## Log
 
-When a compile fails, the log says what went wrong and where. With Apple Intelligence, Explain rephrases a message in plain words, on the device.
+If compilation fails, the log shows the error and its location. With Apple Intelligence, choose Explain for a plain-language explanation generated on your device.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/Typeset-macOS-Log-dark.avif">
@@ -75,7 +81,7 @@ When a compile fails, the log says what went wrong and where. With Apple Intelli
 
 ## Layout
 
-Stack source above preview, always or once the window gets tall. Distraction-free mode hides the toolbar until the pointer reaches the top of the window.
+You can stack the source above the preview all the time or switch automatically when the window gets tall. In distraction-free mode, move the pointer to the top of the window to reveal the toolbar.
 
 <div style="max-width:24em; margin:1.5em auto;">
   <picture>
@@ -84,22 +90,24 @@ Stack source above preview, always or once the window gets tall. Distraction-fre
   </picture>
 </div>
 
-## No mystery meat
+## Files and packages
 
-Typeset opens a `.typ` file anywhere, with its folder, as the `typst` command line would. A `.typeset` document, which iPad and iPhone need, is just a folder: your files, a `.typesetstate` file for the view, and a `.gitignore` that keeps it out of Git. Show Package Contents in Finder opens it.
+On Mac, open a `.typ` file wherever it lives. Typeset uses the surrounding folder just as the `typst` command line does.
+
+On iPad and iPhone, use a `.typeset` document. It's a folder containing your files, a `.typesetstate` file that records the view settings and a `.gitignore` that keeps the view settings out of Git. On Mac, choose Show Package Contents in Finder to see the files.
 
 ![The files inside a Typeset package](docs/screenshots/Typeset-Document-Format.avif)
 
 ## More
 
-- On the Mac, Quick Look for `.typeset` and `.typ` files, and Finder thumbnails and Spotlight search for packages.
-- Shortcuts actions that compile Typst, export a file as PDF and create one, and a Services menu item that compiles selected Typst to PDF.
-- Insert ▸ Python Script: a script that runs inside the compiler and feeds the document, with no Python to install, even on iPhone.
-- Editing settings that follow you between devices through iCloud.
+- On Mac, use Quick Look to preview `.typeset` and `.typ` files. Finder shows package thumbnails and Spotlight searches the contents.
+- In Shortcuts, use Compile Typst, Export Typst File as PDF or Create Typst File. On Mac, choose Compile Typst to PDF from the Services menu to compile selected text.
+- Choose Insert ▸ Python Script to generate document content inside the compiler. Python runs even on iPhone, with nothing extra to install.
+- Sync editing preferences across devices with iCloud.
 
 ## iPad
 
-Everything works on iPad, with the sidebar as an inspector.
+On iPad, the sidebar opens as an inspector.
 
 <div style="max-width:24em; margin:1.5em auto;">
   <picture>
@@ -110,7 +118,7 @@ Everything works on iPad, with the sidebar as an inspector.
 
 ## iPhone
 
-On iPhone, write, preview and manage your package's files.
+On iPhone, switch between the source, the PDF preview and the files in your package.
 
 <div style="display:flex; flex-wrap:wrap; gap:1em; justify-content:center; align-items:flex-start; margin:1.5em 0;">
   <figure style="flex:1 1 12em; max-width:15em; margin:0;">
@@ -138,6 +146,6 @@ On iPhone, write, preview and manage your package's files.
 
 ## Support
 
-Report and discuss issues on [GitHub](https://github.com/twarge/typeset/issues). If you're feeling generous, support [Typst](https://typst.app/pricing/) through its web service or [GitHub Sponsors](https://github.com/sponsors/typst).
+Report and discuss issues on [GitHub](https://github.com/twarge/typeset/issues). You can support [Typst](https://typst.app/pricing/) through its web service or [GitHub Sponsors](https://github.com/sponsors/typst).
 
 To build Typeset or work on it, see [docs/development.md](https://github.com/twarge/typeset/blob/main/docs/development.md).
