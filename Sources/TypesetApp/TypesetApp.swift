@@ -172,6 +172,7 @@ struct TypesetCommandSet: Equatable {
     var insertFigure: () -> Void
     var insertTable: () -> Void
     var insertPythonScript: () -> Void
+    var drawSymbol: () -> Void
     var showLineNumbers: Bool
     var setShowLineNumbers: (Bool) -> Void
     /// Settings… on iPadOS, a sheet over the document. The Mac's menu item
@@ -395,6 +396,11 @@ struct TypesetCommands: Commands {
             .keyboardShortcut("t", modifiers: [.command, .option])
             .disabled(commands == nil)
 
+            Button("Draw Symbol…") {
+                commands?.drawSymbol()
+            }
+            .disabled(commands == nil)
+
             Divider()
 
             Button("Insert Python Script") {
@@ -541,6 +547,7 @@ private enum TypesetAboutPanel {
             section("Typst Third-Party Notices", file: "Typst-NOTICE"),
             section("Tinymist License", file: "Tinymist-LICENSE"),
             section("Tinymist cmark-writer License", file: "Tinymist-cmark-writer-LICENSE"),
+            section("OpenCV License", file: "OpenCV-LICENSE"),
             section("Fira Code License", file: "FiraCode-LICENSE"),
             section("Noto Sans CJK License", file: "NotoSansCJK-LICENSE"),
             section("Typst Packages", file: "TypstPackages-NOTICE"),

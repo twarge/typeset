@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Twarge LLC.
 // SPDX-License-Identifier: Apache-2.0
 
+import CoreGraphics
 import Foundation
 import Synchronization
 
@@ -69,7 +70,7 @@ public struct TypstRenderer: TypstRendering {
         let packageStorage = try TypstPackageStorage.appSupportStorage()
         try packageStorage.createDirectories()
 
-        let response = try await callEmbeddedTypst {
+        let response: EmbeddedTypstRenderResponse = try await callEmbeddedTypst {
             typeset_typst_compile_svg(
                 input.root,
                 mainPath,
@@ -136,7 +137,7 @@ public struct TypstRenderer: TypstRendering {
         let packageStorage = try TypstPackageStorage.appSupportStorage()
         try packageStorage.createDirectories()
 
-        let response = try await callEmbeddedTypst {
+        let response: EmbeddedTypstRenderResponse = try await callEmbeddedTypst {
             typeset_typst_compile_html(
                 input.root,
                 mainPath,
@@ -189,7 +190,7 @@ public struct TypstRenderer: TypstRendering {
         let packageStorage = try TypstPackageStorage.appSupportStorage()
         try packageStorage.createDirectories()
 
-        let response = try await callEmbeddedTypst {
+        let response: EmbeddedTypstRenderResponse = try await callEmbeddedTypst {
             typeset_typst_compile_pdf(
                 input.root,
                 mainPath,
@@ -235,6 +236,148 @@ public struct TypstRenderer: TypstRendering {
         #endif
     }
 
+    /// Sets `equation`, math markup without its dollar signs, by itself.
+    ///
+    /// With a `package`, it is set as if in the package's file at `path`,
+    /// after `preamble`, so that it can use what the document defines.
+    public func equationLayout(
+        _ equation: String, emSize: CGFloat, preamble: String = "", package: DocumentPackage? = nil, path: String = "main.typ"
+    ) async throws -> EquationLayout {
+        #if canImport(TypesetLang)
+        let input = try equationInput(equation, emSize: emSize, preamble: preamble, package: package, path: path)
+        let response: EmbeddedTypstEquationLayout = try await callEmbeddedTypst {
+            typeset_typst_equation_layout(input.root, input.main, input.localPackages, input.packageCache, input.overlay)
+        }
+        guard response.ok else {
+            throw TypstRenderError.commandFailed(response.message ?? "Typst could not set the equation.")
+        }
+        return EquationLayout(
+            size: CGSize(width: response.width, height: response.height),
+            items: response.items.map {
+                EquationLayout.Item(text: $0.text, path: Self.path(fromSVG: $0.path), stroke: $0.stroke)
+            }
+        )
+        #else
+        throw TypstRenderError.commandFailed("Setting an equation requires embedded Typst.")
+        #endif
+    }
+
+    /// `equation` as a PDF and an SVG of nothing else, with its code inside
+    /// both. The arguments are those of `equationLayout`.
+    ///
+    /// The code comes with `preamble` only if the equation needs it: the rest
+    /// of a document has no business in a picture of one of its equations.
+    public func equationFiles(
+        _ equation: String, emSize: CGFloat, preamble: String = "", package: DocumentPackage? = nil, path: String = "main.typ"
+    ) async throws -> EquationFiles {
+        #if canImport(TypesetLang)
+        var code = EquationCode(typst: equation)
+        if !preamble.allSatisfy(\.isWhitespace) {
+            let here = try await equationLayout(equation, emSize: emSize, preamble: preamble, package: package, path: path)
+            let alone = try? await equationLayout(equation, emSize: emSize)
+            if alone != here { code.preamble = preamble }
+        }
+        let input = try equationInput(
+            equation, emSize: emSize, preamble: preamble, package: package, path: path, attaching: code.file
+        )
+        let pdf: EmbeddedTypstRenderResponse = try await callEmbeddedTypst {
+            typeset_typst_compile_pdf(input.root, input.main, input.localPackages, input.packageCache, input.overlay)
+        }
+        let plain = try equationInput(equation, emSize: emSize, preamble: preamble, package: package, path: path)
+        let svg: EmbeddedTypstRenderResponse = try await callEmbeddedTypst {
+            typeset_typst_compile_svg(plain.root, plain.main, plain.localPackages, plain.packageCache, plain.overlay)
+        }
+        guard pdf.ok, svg.ok, let data = pdf.pdfBase64.flatMap({ Data(base64Encoded: $0) }), let page = svg.pages.first else {
+            throw TypstRenderError.commandFailed(
+                (pdf.ok ? svg : pdf).failureMessage(fallback: "Typst could not set the equation.")
+            )
+        }
+        return EquationFiles(code: code, pdf: data, svg: Data(code.embedded(inSVG: page).utf8))
+        #else
+        throw TypstRenderError.commandFailed("Setting an equation requires embedded Typst.")
+        #endif
+    }
+
+    #if canImport(TypesetLang)
+    private struct EquationInput {
+        var root: String
+        var main: String
+        var localPackages: String
+        var packageCache: String
+        var overlay: String
+    }
+
+    /// What to compile for a page with only `equation` on it.
+    private func equationInput(
+        _ equation: String, emSize: CGFloat, preamble: String, package: DocumentPackage?, path: String,
+        attaching attachment: String? = nil
+    ) throws -> EquationInput {
+        // Beside the document's file, where a relative import is looked up.
+        let folder = (path as NSString).deletingLastPathComponent
+        let main = (folder as NSString).appendingPathComponent(".typeset-equation.typ")
+        // From the root, or its name would have the folder in it.
+        let attach = attachment.map { text in
+            let bytes = Data(text.utf8).map(String.init).joined(separator: ",")
+            return """
+                #std.pdf.attach("/\(EquationCode.fileName)", std.bytes((\(bytes),)), relationship: "source", \
+                mime-type: "text/plain", description: "The equation in Typst")
+                """
+        } ?? ""
+        // The spaces make it a block, and the line breaks end any comment.
+        let source = """
+            \(preamble)
+            #set page(width: auto, height: auto, margin: 2pt, fill: none, header: none, footer: none)
+            #set text(size: \(emSize)pt)
+            \(attach)
+            $
+            \(equation)
+            $
+            """
+        // Never written to disk, where another equation might be read instead.
+        var overlay = [OverlayEntry(path: main, data_base64: Data(source.utf8).base64EncodedString())]
+        // An empty folder of its own: Typst looks through all of the root for
+        // fonts, which in the temporary folder itself can take seconds.
+        var root = FileManager.default.temporaryDirectory.appending(path: "TypesetEquation", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if let package {
+            if let folder = package.onDiskRootURL {
+                root = folder
+                overlay += Self.overlay(for: package)
+            } else {
+                root = try previewWorkspace.sync(package: package)
+            }
+        }
+        let storage = try TypstPackageStorage.appSupportStorage()
+        try storage.createDirectories()
+        return EquationInput(
+            root: root.path, main: main, localPackages: storage.localPackagesURL.path,
+            packageCache: storage.packageCacheURL.path,
+            overlay: String(decoding: try JSONEncoder().encode(overlay), as: UTF8.self)
+        )
+    }
+    #endif
+
+    /// The path data `typeset_typst_equation_layout` writes: M, L, Q, C and Z.
+    private static func path(fromSVG data: String) -> CGPath {
+        let path = CGMutablePath()
+        var rest = Substring(data)
+        while let command = rest.popFirst() {
+            let numbers = rest.prefix { !$0.isLetter }
+            rest = rest[numbers.endIndex...]
+            let values = numbers.split(separator: " ").compactMap { Double($0) }
+            let points = stride(from: 0, to: values.count - 1, by: 2).map { CGPoint(x: values[$0], y: values[$0 + 1]) }
+            switch (command, points.count) {
+            case ("M", 1): path.move(to: points[0])
+            case ("L", 1): path.addLine(to: points[0])
+            case ("Q", 2): path.addQuadCurve(to: points[1], control: points[0])
+            case ("C", 3): path.addCurve(to: points[2], control1: points[0], control2: points[1])
+            case ("Z", _): path.closeSubpath()
+            default: break
+            }
+        }
+        return path.copy() ?? path
+    }
+
     public func exportPDF(package: DocumentPackage, to outputURL: URL) async throws {
         guard let mainPath = package.mainTypstPath else { throw TypstRenderError.noMainFile }
 
@@ -245,7 +388,7 @@ public struct TypstRenderer: TypstRendering {
         let packageStorage = try TypstPackageStorage.appSupportStorage()
         try packageStorage.createDirectories()
 
-        let response = try await callEmbeddedTypst {
+        let response: EmbeddedTypstRenderResponse = try await callEmbeddedTypst {
             typeset_typst_compile_pdf(
                 input.root,
                 mainPath,
@@ -320,16 +463,19 @@ public struct TypstRenderer: TypstRendering {
             let mirror = try makeMirror()
             return CompileInput(root: mirror.path, overlayJSON: nil, mirror: mirror)
         }
-        let entries = package.files
-            .filter { $0.isTypstSource || package.changedPaths.contains($0.path) }
-            .map { OverlayEntry(path: $0.path, data_base64: $0.data.base64EncodedString()) }
-        let json = String(decoding: try JSONEncoder().encode(entries), as: UTF8.self)
+        let json = String(decoding: try JSONEncoder().encode(Self.overlay(for: package)), as: UTF8.self)
         return CompileInput(root: root.path, overlayJSON: json, mirror: nil)
     }
 
-    private func callEmbeddedTypst(
+    private static func overlay(for package: DocumentPackage) -> [OverlayEntry] {
+        package.files
+            .filter { $0.isTypstSource || package.changedPaths.contains($0.path) }
+            .map { OverlayEntry(path: $0.path, data_base64: $0.data.base64EncodedString()) }
+    }
+
+    private func callEmbeddedTypst<Response: Decodable & Sendable>(
         _ body: @escaping @Sendable () -> UnsafeMutablePointer<CChar>?
-    ) async throws -> EmbeddedTypstRenderResponse {
+    ) async throws -> Response {
         try await EmbeddedRustWorkQueue.rendering.run {
             // Before the first compile, which is when the font book is built.
             TypstBundledFonts.installOnce()
@@ -339,7 +485,7 @@ public struct TypstRenderer: TypstRendering {
             defer { typeset_lang_string_free(pointer) }
             let json = String(cString: pointer)
             guard let data = json.data(using: .utf8),
-                  let response = try? JSONDecoder().decode(EmbeddedTypstRenderResponse.self, from: data) else {
+                  let response = try? JSONDecoder().decode(Response.self, from: data) else {
                 throw TypstRenderError.commandFailed(json.isEmpty ? "Embedded Typst returned an invalid response." : json)
             }
             return response
@@ -414,6 +560,20 @@ public struct TypstRenderer: TypstRendering {
 }
 
 #if canImport(TypesetLang)
+private struct EmbeddedTypstEquationLayout: Decodable, Sendable {
+    struct Item: Decodable, Sendable {
+        var text: String
+        var path: String
+        var stroke: Double
+    }
+
+    var ok: Bool
+    var message: String?
+    var width: Double
+    var height: Double
+    var items: [Item]
+}
+
 private struct EmbeddedTypstRenderResponse: Decodable, Sendable {
     var ok: Bool
     var message: String?

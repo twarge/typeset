@@ -177,6 +177,16 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.twarge.typeset.package-folder-drag</string>
 		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Typeset Equation</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.twarge.typeset.equation</string>
+		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>

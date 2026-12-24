@@ -22,6 +22,23 @@ Markdown writer crate used by Tinymist.
 https://github.com/Myriad-Dreamin/tinymist/tree/main/crates/cmark-writer
 License: MIT License
 
+Codex
+Names for Unicode symbols, used by Typst and by Draw Symbol.
+https://github.com/typst/codex
+License: Apache License 2.0
+
+New Computer Modern
+Typst's math font. Draw Symbol matches sketches with its symbols and shows
+their outlines.
+https://ctan.org/pkg/newcomputermodern
+License: GUST Font License
+
+Hershey fonts
+Stroke letters by A. V. Hershey of the U.S. National Bureau of Standards, as
+encoded in OpenCV 4.4.0. Draw Symbol writes equations out with them.
+https://github.com/opencv/opencv
+License: 3-clause BSD License
+
 Fira Code
 Monospaced font with programming ligatures.
 https://github.com/tonsky/FiraCode

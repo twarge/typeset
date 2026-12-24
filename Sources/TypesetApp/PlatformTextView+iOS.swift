@@ -101,6 +101,10 @@ struct PlatformTextView: UIViewRepresentable {
         textView.onPasteExternalFile = { [weak coordinator = context.coordinator] url in
             coordinator?.snippetForExternalFile(url)
         }
+        textView.equationInsertion = { [weak coordinator = context.coordinator, weak textView] code in
+            guard let coordinator, let textView else { return nil }
+            return coordinator.equationInsertion(code, in: textView, replacing: textView.selectedRange)
+        }
         textView.onCompletionKey = { [weak coordinator = context.coordinator] action in
             coordinator?.handleCompletionKey(action) == true
         }
@@ -212,6 +216,9 @@ struct PlatformTextView: UIViewRepresentable {
         context.coordinator.insertSnippetIfNeeded(snippetInsertion, in: textView)
         context.coordinator.applyTextReplacementIfNeeded(textReplacement, in: textView)
         context.coordinator.focusIfNeeded(focusRequest, textView: textView)
+        #if os(iOS)
+        context.coordinator.updateSketchKeyboard(context.environment.sketchKeyboard, in: textView)
+        #endif
         context.coordinator.onScrollFractionChange = onScrollFractionChange
         context.coordinator.restoreScrollIfNeeded(scrollRestore, in: textView)
     }
@@ -784,8 +791,44 @@ struct PlatformTextView: UIViewRepresentable {
                     return
                 }
                 textView.becomeFirstResponder()
+                if ScreenshotMode.isOn {
+                    // A screenshot waits for the screen to stand still.
+                    textView.interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }
+                        .first?.cursorView.isBlinking = false
+                }
             }
         }
+
+        #if os(iOS)
+        private var sketchKeyboard: SketchKeyboard?
+
+        /// Swaps the keyboard for the sketch pad, or back.
+        func updateSketchKeyboard(_ keyboard: SketchKeyboard?, in textView: UITextView) {
+            let wasShowing = sketchKeyboard != nil
+            sketchKeyboard = keyboard
+            guard wasShowing != (keyboard != nil) else { return }
+            textView.inputView = keyboard.map { keyboard in
+                SketchKeyboardInputView(
+                    keyboard: keyboard,
+                    onDelete: { [weak textView] in textView?.deleteBackward() },
+                    onSpace: { [weak textView] in textView?.insertText(" ") }
+                )
+            }
+            if textView.isFirstResponder {
+                textView.reloadInputViews()
+            } else if keyboard != nil {
+                focus(textView, remainingAttempts: 10)
+            }
+        }
+
+        /// The pad goes when the editor does, so that the next tap in the
+        /// source brings up the keyboard.
+        func textViewDidEndEditing(_ textView: UITextView) {
+            guard let sketchKeyboard else { return }
+            // Not in the middle of the view update that may have ended it.
+            DispatchQueue.main.async { sketchKeyboard.onDismiss() }
+        }
+        #endif
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isApplyingHighlighting else { return }
@@ -1242,10 +1285,13 @@ struct PlatformTextView: UIViewRepresentable {
                 return !provider.hasItemConformingToTypeIdentifier(UTType.typesetPackageFileDrag.identifier)
                     && !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                     && Self.imageTypeIdentifier(for: provider) == nil
+                    && !provider.hasItemConformingToTypeIdentifier(UTType.typesetEquation.identifier)
+                    && !provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
             }
         }
 
         private enum LoadedDropItem: Sendable {
+            case equation(EquationCode)
             case packagePath(String)
             case externalFile(URL)
             /// Dropped image data this class wrote to a temporary file of its
@@ -1254,6 +1300,8 @@ struct PlatformTextView: UIViewRepresentable {
 
             var path: String {
                 switch self {
+                case .equation:
+                    return ""
                 case .packagePath(let path):
                     return path
                 case .externalFile(let url), .temporaryFile(let url):
@@ -1271,6 +1319,16 @@ struct PlatformTextView: UIViewRepresentable {
                     } else {
                         completion(nil)
                     }
+                }
+                return
+            }
+
+            // Any other PDF is only a picture of something: nothing is done
+            // with one, but which it is can't be told before it is here.
+            if let type = [UTType.typesetEquation, .pdf].first(where: { provider.hasItemConformingToTypeIdentifier($0.identifier) }),
+               !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) || type == .typesetEquation {
+                provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                    completion(data.flatMap { EquationTransfer.code(in: $0, of: type) }.map { .equation($0) })
                 }
                 return
             }
@@ -1293,6 +1351,10 @@ struct PlatformTextView: UIViewRepresentable {
 
             if let imageTypeIdentifier = Self.imageTypeIdentifier(for: provider) {
                 provider.loadDataRepresentation(forTypeIdentifier: imageTypeIdentifier) { data, _ in
+                    if imageTypeIdentifier == UTType.svg.identifier, let code = data.flatMap({ EquationCode(svg: $0) }) {
+                        completion(.equation(code))
+                        return
+                    }
                     guard let data,
                           let url = Self.writeDroppedImageToTempFile(data: data, typeIdentifier: imageTypeIdentifier) else {
                         completion(nil)
@@ -1392,10 +1454,11 @@ struct PlatformTextView: UIViewRepresentable {
                     }
                     Task { @MainActor in
                         guard let self, let textView else { return }
-                        guard let snippet = self.snippet(for: dropItem) else {
+                        let position = textView.closestPosition(to: dropPoint)
+                        guard let snippet = self.snippet(for: dropItem, at: position, in: textView) else {
                             return
                         }
-                        if let position = textView.closestPosition(to: dropPoint) {
+                        if let position {
                             self.insertSnippet(snippet, at: position, in: textView)
                         } else {
                             textView.insertText(snippet)
@@ -1414,6 +1477,8 @@ struct PlatformTextView: UIViewRepresentable {
                 return Self.imageTypeIdentifier(for: provider) != nil
                     || provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                     || provider.hasItemConformingToTypeIdentifier(UTType.typesetPackageFileDrag.identifier)
+                    || provider.hasItemConformingToTypeIdentifier(UTType.typesetEquation.identifier)
+                    || provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
             }
         }
 
@@ -1438,8 +1503,13 @@ struct PlatformTextView: UIViewRepresentable {
             )
         }
 
-        private func snippet(for dropItem: LoadedDropItem) -> String? {
+        private func snippet(for dropItem: LoadedDropItem, at position: UITextPosition?, in textView: UITextView) -> String? {
             switch dropItem {
+            case .equation(let code):
+                let range = position.map {
+                    NSRange(location: textView.offset(from: textView.beginningOfDocument, to: $0), length: 0)
+                }
+                return equationInsertion(code, in: textView, replacing: range ?? textView.selectedRange)
             case .packagePath(let path):
                 return snippet(for: path)
             case .externalFile(let url):
@@ -1450,6 +1520,10 @@ struct PlatformTextView: UIViewRepresentable {
                 defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
                 return snippetForExternalFile(url)
             }
+        }
+
+        fileprivate func equationInsertion(_ code: EquationCode, in textView: UITextView, replacing range: NSRange) -> String {
+            EquationTransfer.insertion(code, in: textView.text, replacing: range, syntax: syntax)
         }
 
         fileprivate func snippetForExternalFile(_ url: URL) -> String? {
@@ -1476,6 +1550,8 @@ struct PlatformTextView: UIViewRepresentable {
         }
 
         var onPasteImage: ((Data, String) -> String?)?
+        /// An equation from Typeset, as code to put in place of the selection.
+        var equationInsertion: ((EquationCode) -> String?)?
         var onPasteExternalFile: ((URL) -> String?)?
         var onCompletionKey: ((CompletionKeyAction) -> Bool)?
         var isCompletionPresented = false
@@ -1788,13 +1864,24 @@ struct PlatformTextView: UIViewRepresentable {
         /// raise the system's paste notice.
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), isEditable,
-               UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs {
+               UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs
+                || UIPasteboard.general.contains(pasteboardTypes: EquationTransfer.pictureTypes.map(\.identifier)) {
                 return true
             }
             return super.canPerformAction(action, withSender: sender)
         }
 
         override func paste(_ sender: Any?) {
+            // Before images: it may be one as well, with its code inside.
+            for type in EquationTransfer.pictureTypes {
+                if let data = UIPasteboard.general.data(forPasteboardType: type.identifier),
+                   let code = EquationTransfer.code(in: data, of: type),
+                   let insertion = equationInsertion?(code) {
+                    insertText(insertion)
+                    return
+                }
+            }
+
             if let image = UIPasteboard.general.image,
                let data = image.pngData(),
                let snippet = onPasteImage?(data, "Pasted Image.png") {

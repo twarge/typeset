@@ -42,6 +42,45 @@ Jump to a definition, find references, rename a symbol, format your code or appl
   </figure>
 </div>
 
+## Draw a symbol
+
+Can't remember a symbol's name? Choose Draw Symbol in the toolbar and sketch it, then pick a match to insert its code. On iPhone, a sketch pad takes the keyboard's place.
+
+On iPad and Mac with Apple Intelligence, you can write out a whole equation: with your finger or Apple Pencil, or with the mouse or trackpad. A model on your device turns it into Typst.
+
+To change an equation you already have, select it, or part of it, and choose Draw Symbol. Typeset writes it out by hand for you to erase and redraw, then replaces the selection. On iPad, double-tap Apple Pencil to switch between the pen and the eraser.
+
+You can also edit the Typst code under the drawing, and the drawing follows. Drag the typeset equation into your document to insert its code, or into another app as a PDF or SVG. The picture carries its Typst code, so you can paste it back into Typeset later and keep editing.
+
+<div style="display:flex; flex-wrap:wrap; gap:1em; justify-content:center; align-items:flex-start; margin:1.5em 0;">
+  <figure style="flex:1 1 16em; max-width:22em; margin:0;">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/Typeset-macOS-Draw-dark.avif">
+      <img src="docs/screenshots/Typeset-macOS-Draw.avif" alt="A sketched triangle on Mac with nabla first in the list of matching symbols">
+    </picture>
+    <figcaption style="text-align:center;">Mac</figcaption>
+  </figure>
+  <figure style="flex:1 1 10em; max-width:13em; margin:0;">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/Typeset-iPhone-Draw-dark.avif">
+      <img src="docs/screenshots/Typeset-iPhone-Draw.avif" alt="The sketch pad in place of the keyboard on iPhone, with matching symbols above it">
+    </picture>
+    <figcaption style="text-align:center;">iPhone</figcaption>
+  </figure>
+  <figure style="flex:1 1 14em; max-width:18em; margin:0;">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/Typeset-iPad-Draw-dark.avif">
+      <img src="docs/screenshots/Typeset-iPad-Draw.avif" alt="A handwritten contour integral on iPad with the typeset equation and its Typst code below">
+    </picture>
+    <figcaption style="text-align:center;">Equation on iPad</figcaption>
+  </figure>
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/Typeset-macOS-Equation-dark.avif">
+  <img src="docs/screenshots/Typeset-macOS-Equation.avif" alt="The selected formula written out by hand on Mac, its exponent changed from n + 1 to n + 2, ready to replace the original">
+</picture>
+
 ## Sidebar
 
 Use the sidebar to browse files, jump to headings and figures, or find every reference to a label. You can search and replace across files, drag files into or out of the package, rearrange them and drop images directly into the source.

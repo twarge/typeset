@@ -36,6 +36,14 @@ DOCUMENTS=Scripts/screenshots/documents
 IPHONE="iPhone 17 Pro"                    # 1206x2622, the App Store's 6.3-inch size
 IPAD="iPad Pro 13-inch (M5)"              # 2064x2752, the App Store's 13-inch size
 
+# sketch <name>: the drawing in Scripts/screenshots/sketches/<name>.txt, a
+# stroke to a line, as the -ScreenshotSketch argument.
+sketch() { print -rn -- "$(<Scripts/screenshots/sketches/$1.txt)" | tr '\n' / }
+
+# The formula in Integral Formula.typeset, percent-encoded. The Equation shot
+# has it selected, with the 1 of its exponent rubbed out and a 2 in its place.
+FORMULA='f%5E((n))(a)%20=%20n!%20/%20(2%20pi%20i)%20integral.cont_C%20f(z)%20/%20(z%20-%20a)%5E(n%20+%201)%20dif%20z.'
+
 # One shot per line: name | document | arguments. An empty name is the main
 # shot; the names are the ones README.md shows. The arguments are described in
 # Sources/TypesetApp/ScreenshotMode.swift; the -appearance.theme and
@@ -50,14 +58,18 @@ MAC_SHOTS=(
     "Log|Warnings and Errors.typeset|920x520 -ScreenshotLog YES"
     "Suggestion|Suggestion/Language server.typeset|650x400 -ScreenshotPanes source -ScreenshotCaret #tw -ScreenshotComplete YES"
     "Signature|Signature/Language server.typeset|700x600 -ScreenshotPanes source -ScreenshotCaret #figure("
+    "Draw|Harmonics.typeset|700x600 -ScreenshotPanes source -ScreenshotCaret dot -editor.showHelpAutomatically NO -ScreenshotSketch $(sketch nabla)"
+    "Equation|Integral Formula.typeset|1360x640 -ScreenshotSelect $FORMULA -ScreenshotErase 531,150,532,166 -ScreenshotSketch $(sketch two)"
 )
 IPHONE_SHOTS=(
     "Code|Typeset|-ScreenshotPanes source"
     "Files|Typeset|-ScreenshotPanes source -ScreenshotSidebar files"
     "Preview|Typeset|-ScreenshotPanes preview"
+    "Draw|Harmonics|-ScreenshotPanes source -ScreenshotCaret dot -editor.showHelpAutomatically NO -ScreenshotSketch $(sketch nabla)"
 )
 IPAD_SHOTS=(
     "Tall|Typeset|-ScreenshotSidebar outline"
+    "Draw|Integral Formula|-drawSymbol.mode equation -ScreenshotSketch $(sketch integral)"
 )
 # The sidebar shots are its column alone: this much of the window's left
 # edge, in points (the sidebar opens 320 points wide).

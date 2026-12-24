@@ -38,6 +38,9 @@ char *typeset_typst_compile_pdf(const char *root, const char *main_path, const c
 char *typeset_typst_compile_html(const char *root, const char *main_path, const char *package_path, const char *package_cache_path, const char *overlay_json);
 char *typeset_typst_set_bundled_font_directory(const char *directory);
 char *typeset_typst_warm_fonts(void);
+char *typeset_typst_insertion_context(const char *text, uint32_t utf8_offset);
+char *typeset_typst_equation_layout(const char *root, const char *main_path, const char *package_path, const char *package_cache_path, const char *overlay_json);
+char *typeset_typst_math_expression(const char *text, uint32_t start_utf8, uint32_t end_utf8);
 char *typeset_typst_version(void);
 void typeset_lang_string_free(char *string);
 

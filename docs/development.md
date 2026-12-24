@@ -26,6 +26,37 @@ New documents render offline because Typeset copies the sample’s packages and 
 
 Typeset ships each package as published, under its own license (LGPL-3.0-or-later for CeTZ). `Resources/Acknowledgements/TypstPackages-NOTICE.txt` lists licenses and source links. Settings > Typst Packages shows this information for each installed package. Replacing a package there puts the modified copy in the local directory so it takes precedence over the cached version.
 
+## Draw Symbol
+
+Draw Symbol finds a Typst symbol from a rough sketch of it. On the Mac, iPad and Apple Vision Pro, a toolbar button opens a popover to sketch in (`DrawSymbolView.swift`). In compact width the same button puts a sketch pad in the keyboard's place (`SketchKeyboard+iOS.swift`).
+
+`SymbolSketchMatcher` compares the sketch with the centerline of each symbol in `Resources/Symbols/symbols.json`. Three things count, none of which depends on the order or direction of the strokes:
+
+- How far the lines are from each other, once the symbol is stretched and sheared to fit.
+- How the drawing hangs together (`StrokeTopology`): how far apart its pieces are and how large the holes it encloses. A small gap where a circle should close hardly counts.
+- For a sketch that is one open line, such as Σ or ⊂, how it runs from end to end (`StrokePath`). This finds a symbol drawn badly out of proportion.
+
+`TypstInsertion` then writes the match to suit the caret: `theta` in an equation, `$theta$` in prose, or the character itself in a string or raw text.
+
+Run `make symbols` after updating Typst to regenerate `symbols.json`. The names come from the `codex` crate and the shapes from New Computer Modern Math, both read from Cargo's registry, so build the Rust crate first. The script also lists the common symbols that win a near tie.
+
+On iPad and Mac, the popover can also read a whole handwritten equation (`EquationReader.swift`). Apple's on-device model reads the drawing as LaTeX, `LaTeXMathConverter` turns that into Typst, and Typeset compiles the result before offering it. The option appears only where Apple Intelligence is available.
+
+With part of an equation selected, the popover opens with it written out, ready to change:
+
+- `MathExpression` widens the selection to a whole expression and collects the definitions it may use.
+- `EquationHandwriting` turns Typst's layout of it into pen strokes. Letters and digits are Hershey's single-line ones (`HersheyGlyphs.swift`, written by `Scripts/generate-handwriting-font.py`). For any other symbol, `GlyphCenterline` thins the glyph itself.
+- `InkCanvas.swift` is the canvas, with a view for each platform to feed it. Its strokes are points, which `StrokeEraser` cuts where the eraser passes.
+- `EquationReader` reads the strokes both before and after the change, and `MathSourceMerge` applies only the difference to the source. What the model misreads both times, such as a bold letter, stays as it was written.
+
+Code typed under the drawing is written out the same way (`EquationSketchView.swift`).
+
+An equation leaves the popover as a PDF and an SVG with its code inside, by dragging or copying (`EquationTransfer.swift`):
+
+- `EquationCode` is what they carry: a complete Typst file, attached to the PDF as `equation.typ` and kept in the SVG's `<metadata>`. The document's definitions go along only if the equation needs them.
+- Between Typeset's own windows the code travels as `com.twarge.typeset.equation`. No plain text is offered, since many apps would take that over the picture.
+- The editor inserts the code of an equation dropped or pasted into it. The popover writes one out by hand, and also takes Typst or LaTeX as text. On the Mac, an equation file dropped from Finder is still imported as a figure.
+
 ## System Integration
 
 The `Compile Typst` App Intent takes source text and returns a PDF file, including on iOS. On macOS, other apps can pass Typst text to the `Compile Typst to PDF` Service on a pasteboard and read back PDF data. Calcium’s Typeset PDF command uses this Service when Typeset is installed.
@@ -76,6 +107,7 @@ make ios          # Build for iOS Simulator
 make clean        # Clean both platforms
 make icons        # Regenerate the checked-in icon artwork
 make screenshots  # Regenerate README screenshots
+make symbols      # Regenerate the shapes Draw Symbol matches
 ```
 
 See [Screenshots](#screenshots) for capture requirements. The App Store workflow (`.github/workflows/appstore.yml`) uses the same `xcodebuild` commands to archive and upload both apps.
@@ -88,7 +120,7 @@ UI is hosted on macOS, iOS and visionOS.
 
 ## Screenshots
 
-1. Install ImageMagick with `brew install imagemagick`. For Mac captures, grant Screen Recording permission and unlock the screen.
+1. Install ImageMagick with `brew install imagemagick`. For Mac captures, grant Screen Recording permission and unlock the screen. For the iPad equation, turn on Apple Intelligence on the Mac: the simulator uses its model.
 2. Run `make screenshots`. Leave the Mac screen undisturbed for a few seconds per capture. `Scripts/screenshots.sh` opens the documents in `Scripts/screenshots/documents` on the Mac and in iPhone and iPad simulators. It captures light and dark appearances and saves the README images as AVIF in [screenshots/](screenshots/).
 3. Capture the Finder package screenshot by hand. The script header describes that shot and lists the script options.
 

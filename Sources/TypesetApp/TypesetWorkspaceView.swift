@@ -153,6 +153,22 @@ struct TypesetWorkspaceView: View {
     // band and hide threshold derive from it instead of fixed bar heights.
     @State private var iosChromeBottomEdge: CGFloat = 0
     #endif
+    @State private var isDrawSymbolPresented = false
+    /// The expression it was opened on, if one was selected.
+    @State private var drawSymbolSelection: MathExpression?
+    @State private var drawSymbolContext = EquationContext()
+    #if os(iOS)
+    /// The button was tapped while the popover was on its way out.
+    @State private var reopensDrawSymbol = false
+    #endif
+    /// Where the caret goes after a drawing's name is put in: a name picked
+    /// from a list needs no completing.
+    @State private var drawnInsertionEnd: Int?
+    #if os(iOS)
+    /// In compact width, sketching takes the keyboard's place instead of a
+    /// popover's.
+    @State private var isSketchKeyboardPresented = false
+    #endif
     @State private var isLogPresented = false
     @State private var diagnosticRunID = UUID()
     @State private var isPreviewCompiling = false
@@ -824,6 +840,13 @@ struct TypesetWorkspaceView: View {
                 previewVisibilityToggle
                 automaticHelpToggle
             }
+            drawSymbolButton
+        }
+        #if os(iOS)
+        // iPhone has room for two: the rest go in the overflow menu.
+        .visibilityPriority(.high)
+        #endif
+        ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 setFileSidebarPresented(!isFileSidebarPresented)
             } label: {
@@ -845,6 +868,7 @@ struct TypesetWorkspaceView: View {
             scrollSyncToggle
             previewVisibilityToggle
             automaticHelpToggle
+            drawSymbolButton
             exportToolbarButton
             logsToolbarButton
         }
@@ -856,7 +880,8 @@ struct TypesetWorkspaceView: View {
     // present (its title is removed via `.toolbar(removing: .title)`), but its
     // items are dropped so nothing — ghosts or an overflow chevron — lingers.
     private var macOSChromeHidden: Bool {
-        isDistractionFreeWindowChrome && distractionFreeChromeHidden
+        // The popover hangs from a toolbar button, and would go with it.
+        isDistractionFreeWindowChrome && distractionFreeChromeHidden && !isDrawSymbolPresented
     }
 
     // Our own sidebar toggle, replacing the default one removed from the sidebar
@@ -994,6 +1019,82 @@ struct TypesetWorkspaceView: View {
         .help("Show Preview")
     }
 
+    /// Finds a symbol's name from a sketch of it.
+    private var drawSymbolButton: some View {
+        Button {
+            #if os(iOS)
+            // The popover covers this button, yet still counts as presented
+            // for a second after a tap outside has closed it.
+            if isDrawSymbolPresented {
+                reopensDrawSymbol = true
+                return
+            }
+            #endif
+            toggleDrawSymbol()
+        } label: {
+            Label("Draw Symbol", systemImage: "scribble")
+        }
+        .help("Draw Symbol")
+        .disabled(selectedFile?.isTextEditable != true)
+        .popover(isPresented: $isDrawSymbolPresented, arrowEdge: .bottom) {
+            DrawSymbolView(selection: drawSymbolSelection, context: drawSymbolContext, onInsert: insertDrawing)
+        }
+        #if os(iOS)
+        .onChange(of: sourceText) { old, new in
+            // An equation dragged out of the popover can land before it.
+            guard isDrawSymbolPresented, let moved = drawSymbolSelection?.following(old, to: new) else { return }
+            drawSymbolSelection = moved
+        }
+        .onChange(of: isDrawSymbolPresented) { _, isPresented in
+            guard !isPresented, reopensDrawSymbol else { return }
+            reopensDrawSymbol = false
+            // Not in this update, which has yet to see it closed.
+            Task { presentDrawSymbol() }
+        }
+        #endif
+    }
+
+    private func toggleDrawSymbol() {
+        #if os(iOS)
+        if isCompactWidth {
+            if !isSketchKeyboardPresented { showSourceForInsertion() }
+            isSketchKeyboardPresented.toggle()
+            return
+        }
+        #endif
+        if isDrawSymbolPresented {
+            isDrawSymbolPresented = false
+        } else {
+            presentDrawSymbol()
+        }
+    }
+
+    /// Opens Draw Symbol on what is selected now, whatever becomes of the
+    /// selection while it is open.
+    private func presentDrawSymbol() {
+        drawSymbolSelection = nil
+        drawSymbolContext = EquationContext()
+        if DrawSymbolView.readsEquations, let selectedFile, selectedFile.isTypstSource {
+            let selection = MathExpression(in: sourceText, selection: currentEditorRange)
+            drawSymbolSelection = selection
+            drawSymbolContext = EquationContext(
+                preamble: selection?.preamble ?? MathExpression.preamble(in: sourceText, at: currentEditorRange.location),
+                package: document.package, path: selectedFile.path
+            )
+        }
+        isDrawSymbolPresented = true
+    }
+
+    #if os(iOS)
+    private var sketchKeyboard: SketchKeyboard? {
+        guard isCompactWidth, isSketchKeyboardPresented else { return nil }
+        return SketchKeyboard(
+            onInsert: { insertDrawing(.symbol($0)) },
+            onDismiss: { isSketchKeyboardPresented = false }
+        )
+    }
+    #endif
+
     private var exportToolbarButton: some View {
         // iOS presents the system share sheet, macOS a save panel — label each honestly.
         #if os(iOS) || os(visionOS)
@@ -1119,28 +1220,48 @@ struct TypesetWorkspaceView: View {
     // The document breadcrumb shown as the toolbar's principal item. macOS uses
     // the standard system document title (name + proxy + "Edited") instead.
     private var documentToolbarTitle: some View {
-        HStack(spacing: 6) {
-            Text(documentToolbarFilename)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            if !selectedPath.isEmpty {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-
-                Text(selectedPath)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Text(documentToolbarFilename)
+                    .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
+
+                if !selectedPath.isEmpty {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+
+                    Text(selectedPath)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            // iPhone hasn't room for both beside the buttons.
+            if isCompactWidth {
+                Text(compactToolbarTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.75)
             }
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: 520)
+        // A wider title on iPhone would push Draw Symbol into the overflow menu.
+        .frame(maxWidth: isCompactWidth ? 120 : 520)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(toolbarAccessibilityTitle)
+    }
+
+    /// The document's name, or that of a file in it other than the main one.
+    private var compactToolbarTitle: String {
+        guard !selectedPath.isEmpty, selectedPath != document.package.compileTargetPath else {
+            return documentToolbarFilename
+        }
+        return (selectedPath as NSString).lastPathComponent
     }
 
     private var toolbarAccessibilityTitle: String {
@@ -1154,6 +1275,8 @@ struct TypesetWorkspaceView: View {
         // from, so it stays up.
         isDistractionFreeWindowChrome && hasSeenIOSDistractionFreePointer && !isIOSDistractionFreePointerInRevealArea
             && iosChromeBottomEdge > 0
+            // The popover hangs from a toolbar button, and would go with it.
+            && !isDrawSymbolPresented
     }
 
     private var iosToolbarVisibility: Visibility {
@@ -1358,6 +1481,7 @@ struct TypesetWorkspaceView: View {
             insertFigure: insertFigure,
             insertTable: insertTable,
             insertPythonScript: insertPythonScript,
+            drawSymbol: toggleDrawSymbol,
             showLineNumbers: showLineNumbers,
             setShowLineNumbers: { showLineNumbers = $0 },
             showSettings: { presentSettings() },
@@ -1728,6 +1852,8 @@ struct TypesetWorkspaceView: View {
                 // safe area, which clears the windowed-app controls even once
                 // distraction-free hides the navigation bar.
                 .environment(\.sourceEditorFixedTopInset, macOSEditorTopInset)
+                #elseif os(iOS)
+                .environment(\.sketchKeyboard, sketchKeyboard)
                 #endif
                 .id(selectedPath)
             } else {
@@ -2358,6 +2484,20 @@ struct TypesetWorkspaceView: View {
         if let marker = ScreenshotMode.caretMarker {
             placeScreenshotCaret(after: marker)
         }
+        if ScreenshotMode.sketch != nil || ScreenshotMode.selection != nil {
+            Task { @MainActor in
+                // Once the window has laid out and the toolbar is in it.
+                try? await Task.sleep(for: .seconds(1))
+                if let text = ScreenshotMode.selection, let found = sourceText.range(of: text) {
+                    let selection = NSRange(found, in: sourceText)
+                    requestEditorScrollRestore(0, selection: selection)
+                    applyEditorSelection(
+                        selection, for: selectedPath, allowAutomaticCompletion: false, requestIntelligence: false
+                    )
+                }
+                toggleDrawSymbol()
+            }
+        }
         #if os(iOS) || os(visionOS)
         if ScreenshotMode.sidebarTab != nil {
             reshowScreenshotInspector()
@@ -2392,6 +2532,14 @@ struct TypesetWorkspaceView: View {
         sourceSelectionRange = caret
         sourceCaretLocation = caret.location
         requestEditorScrollRestore(0, selection: caret)
+        if ScreenshotMode.sketch != nil {
+            // Draw Symbol shows instead of the help, and on iPad focusing the
+            // editor would bring up the keyboard under it.
+            #if os(macOS)
+            sourceEditorFocusRequest += 1
+            #endif
+            return
+        }
         sourceEditorFocusRequest += 1
         let completes = ScreenshotMode.requestsCompletion
         Task { @MainActor in
@@ -2492,6 +2640,7 @@ struct TypesetWorkspaceView: View {
             sourceCaretLocation = sourceSelectionRange.location
         }
         activeEditParagraph = editedText.lineRange(for: NSRange(location: editCaret, length: 0))
+        if editCaret != drawnInsertionEnd { drawnInsertionEnd = nil }
         if let selectionRange {
             applyEditorSelection(
                 selectionRange,
@@ -2514,7 +2663,8 @@ struct TypesetWorkspaceView: View {
                 path: path,
                 text: text,
                 data: encodedText,
-                selectionRange: selectionRange
+                selectionRange: selectionRange,
+                allowAutomaticCompletion: drawnInsertionEnd == nil
             )
             refreshPreview()
         } catch {
@@ -2719,7 +2869,8 @@ struct TypesetWorkspaceView: View {
         path: String,
         text: String,
         data: Data? = nil,
-        selectionRange: NSRange? = nil
+        selectionRange: NSRange? = nil,
+        allowAutomaticCompletion: Bool = true
     ) {
         let documentID = languageServiceDocumentID
         // Data files and scripts still reach the session — the document reads
@@ -2738,7 +2889,7 @@ struct TypesetWorkspaceView: View {
             guard !Task.isCancelled, isTypstSource else { return }
             await requestLanguageIntelligenceForCurrentSelection(
                 forceCompletion: false,
-                allowAutomaticCompletion: true,
+                allowAutomaticCompletion: allowAutomaticCompletion,
                 selectionRange: selectionRange
             )
             guard !Task.isCancelled else { return }
@@ -3649,15 +3800,61 @@ struct TypesetWorkspaceView: View {
     /// through the text view: the edit is undoable and wraps the live selection.
     private func requestSnippetInsertion(template: String, fallback: String) {
         guard selectedFile?.isTextEditable == true else { return }
-        if selectedView == .preview {
-            selectedView = isCompactWidth ? .source : .both
-        }
+        showSourceForInsertion()
         focusSourceEditor()
         snippetInsertionToken += 1
         snippetInsertion = EditorSnippetInsertion(
             token: snippetInsertionToken,
             template: template,
             fallback: fallback
+        )
+    }
+
+    /// Something is about to go into the source, so it has to be showing.
+    private func showSourceForInsertion() {
+        if selectedView == .preview {
+            selectedView = isCompactWidth ? .source : .both
+        }
+    }
+
+    /// Puts what was drawn where the caret is, or in place of the selection,
+    /// written as the text around it calls for.
+    private func insertDrawing(_ drawing: DrawnInsertion) {
+        guard let selectedFile, selectedFile.isTextEditable else { return }
+        var range = currentEditorRange
+        if case .change(let expression, _) = drawing {
+            // It may have been edited from elsewhere in the meantime. Then
+            // the popover stays, for the drawing to be copied or dragged out.
+            guard expression.range.upperBound <= sourceText.utf16.count,
+                  (sourceText as NSString).substring(with: expression.range) == expression.source else { return }
+            range = expression.range
+        }
+        isDrawSymbolPresented = false
+        let context = selectedFile.isTypstSource
+            ? TypstInsertionContext(in: sourceText, at: range.location)
+            : .literal
+        let insertion = switch drawing {
+        case .symbol(let symbol):
+            TypstInsertion.text(for: symbol, in: sourceText, replacing: range, context: context)
+        case .equation(let equation):
+            TypstInsertion.text(forEquation: equation, in: sourceText, replacing: range, context: context)
+        case .change(let expression, let equation):
+            TypstInsertion.text(
+                forEquation: expression.replacement(equation), in: sourceText, replacing: range, context: .math
+            )
+        }
+        showSourceForInsertion()
+        focusSourceEditor()
+        let end = range.location + (insertion as NSString).length
+        drawnInsertionEnd = end
+        textReplacementToken += 1
+        textReplacement = EditorTextReplacement(
+            token: textReplacementToken,
+            edit: SourceEditorTextEdit(
+                replacementRange: range,
+                replacementText: insertion,
+                selectedRange: NSRange(location: end, length: 0)
+            )
         )
     }
 

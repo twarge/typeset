@@ -95,7 +95,7 @@ struct PlatformTextView: NSViewRepresentable {
             NSPasteboard.PasteboardType(UTType.plainText.identifier),
             .fileURL,
             .string,
-        ])
+        ] + EquationTransfer.pictureTypes.map { NSPasteboard.PasteboardType($0.identifier) })
         context.coordinator.textView = textView
         textView.onCompletionKey = { [weak coordinator = context.coordinator] event in
             coordinator?.handleCompletionKey(event) == true
@@ -576,6 +576,10 @@ struct PlatformTextView: NSViewRepresentable {
             textView.onDropExternalFile = { [weak self, weak textView] url, point in
                 guard let self, let textView else { return false }
                 return self.importAndInsertExternalFile(url, at: point, in: textView)
+            }
+            textView.equationInsertion = { [weak self, weak textView] code, range in
+                guard let self, let textView else { return nil }
+                return EquationTransfer.insertion(code, in: textView.string, replacing: range, syntax: self.syntax)
             }
             textView.onPasteExternalFile = { [weak self] url in
                 self?.snippetForExternalFile(url)
@@ -1473,6 +1477,10 @@ struct PlatformTextView: NSViewRepresentable {
         var onValidatePackagePathDrop: ((String) -> Bool)?
         var onPackagePathDropTargeted: ((Bool) -> Void)?
         var onDropPackagePath: ((String, NSPoint) -> Bool)?
+        /// An equation from Typeset, as code to put in place of a range.
+        var equationInsertion: ((EquationCode, NSRange) -> String?)?
+        /// The one being dragged, which is asked about at every move.
+        private var draggedEquation: (changeCount: Int, code: EquationCode?)?
         var onDropExternalFile: ((URL, NSPoint) -> Bool)?
         var onPasteExternalFile: ((URL) -> String?)?
         /// Reports user input that should release the post-open sticky scroll
@@ -1931,6 +1939,9 @@ struct PlatformTextView: NSViewRepresentable {
         /// image-only clipboards. This re-enables it whenever the clipboard
         /// holds something our `paste(_:)` override can actually import.
         private func canPasteImportableContent(from pasteboard: NSPasteboard) -> Bool {
+            if EquationTransfer.code(on: pasteboard) != nil {
+                return true
+            }
             if pastedImageFile(from: pasteboard) != nil {
                 return true
             }
@@ -1942,6 +1953,13 @@ struct PlatformTextView: NSViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
+            // Before images: it is one as well, with its code inside.
+            if let code = EquationTransfer.code(on: .general),
+               let insertion = equationInsertion?(code, selectedRange()) {
+                insertText(insertion, replacementRange: selectedRange())
+                return
+            }
+
             // For pasted images we write the bytes to a temporary file and then
             // route through the same code path as a file drag. That way every
             // image format Typst (and `SourceEditorDropSnippet.canCreateSnippet`)
@@ -1998,6 +2016,16 @@ struct PlatformTextView: NSViewRepresentable {
         }
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            if let code = equation(from: sender.draggingPasteboard) {
+                let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+                let range = NSRange(location: index, length: 0)
+                finishPackageDrag(restoreSelection: false)
+                guard let insertion = equationInsertion?(code, range) else { return false }
+                setSelectedRange(range)
+                insertText(insertion, replacementRange: range)
+                return true
+            }
+
             if let path = packagePath(from: sender.draggingPasteboard) {
                 let windowPoint = sender.draggingLocation
                 let point = convert(windowPoint, from: nil)
@@ -2046,7 +2074,20 @@ struct PlatformTextView: NSViewRepresentable {
             onPackagePathDropTargeted?(false)
         }
 
+        private func equation(from pasteboard: NSPasteboard) -> EquationCode? {
+            if let draggedEquation, draggedEquation.changeCount == pasteboard.changeCount { return draggedEquation.code }
+            // One in a file from elsewhere is a figure to include.
+            let isOwn = pasteboard.types?.contains(NSPasteboard.PasteboardType(UTType.typesetEquation.identifier)) == true
+            let code = isOwn || fileURL(from: pasteboard) == nil ? EquationTransfer.code(on: pasteboard) : nil
+            draggedEquation = (pasteboard.changeCount, code)
+            return code
+        }
+
         private func operation(for sender: NSDraggingInfo) -> NSDragOperation {
+            if equation(from: sender.draggingPasteboard) != nil {
+                return .copy
+            }
+
             guard let path = packagePath(from: sender.draggingPasteboard) else {
                 if let fileURL = fileURL(from: sender.draggingPasteboard),
                    SourceEditorDropSnippet.canCreateSnippet(forFileName: fileURL.lastPathComponent) {

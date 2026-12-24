@@ -32,12 +32,24 @@ import UIKit
 ///                                  language server offers there
 ///     -ScreenshotComplete YES      with -ScreenshotCaret: its completions
 ///                                  instead, as Complete (⌘Space) asks
+///     -ScreenshotSketch 9,4,7,8/…  Draw Symbol open with this drawn on it, in
+///                                  the middle of the pad: each stroke's
+///                                  points as x,y,x,y in points, a slash
+///                                  between strokes. With -ScreenshotCaret
+///                                  the caret goes there without the help
+///     -ScreenshotSelect f%20=%200  (iPad, macOS) the first match of this
+///                                  text, percent-encoded, selected, and
+///                                  Draw Symbol open with it written out;
+///                                  -ScreenshotSketch then adds to it, its
+///                                  points where they are on the pad
+///     -ScreenshotErase 9,4,7,8     with -ScreenshotSelect: the way an eraser
+///                                  has gone over it first
 ///     -ScreenshotWindow 1020x708   (macOS) the window's size, in points, with
 ///                                  the app brought to the front
 ///
 /// On the Mac the script hands the app the document itself, as Finder would.
 /// The app's own settings are launch arguments too: `-appearance.theme dark`
-/// and `-workspace.splitBehavior automatic`.
+/// and `-workspace.splitBehavior automatic`, or `-drawSymbol.mode equation`.
 ///
 /// Each is a launch argument, so it lasts for that run only and is never
 /// saved: the argument domain sits above the app's own settings.
@@ -62,6 +74,34 @@ enum ScreenshotMode {
     static var caretMarker: String? { isOn ? defaults.string(forKey: "ScreenshotCaret") : nil }
 
     static var requestsCompletion: Bool { isOn && defaults.bool(forKey: "ScreenshotComplete") }
+
+    /// The expression to select and open Draw Symbol with.
+    static var selection: String? {
+        isOn ? defaults.string(forKey: "ScreenshotSelect")?.removingPercentEncoding : nil
+    }
+
+    /// The strokes to show in Draw Symbol.
+    static let sketch = strokes(for: "ScreenshotSketch")
+
+    /// Where an eraser has gone over the selected expression.
+    static let erasure = strokes(for: "ScreenshotErase")?.first ?? []
+
+    private static func strokes(for key: String) -> [[CGPoint]]? {
+        guard isOn, let text = defaults.string(forKey: key) else { return nil }
+        return text.split(separator: "/").map { stroke in
+            let numbers = stroke.split(separator: ",").compactMap { Double($0) }
+            return stride(from: 0, to: numbers.count - 1, by: 2).map { CGPoint(x: numbers[$0], y: numbers[$0 + 1]) }
+        }
+    }
+
+    /// `sketch`, moved to the middle of a pad this size.
+    static func sketch(centeredIn size: CGSize) -> [[CGPoint]]? {
+        guard let sketch, size.width > 0, size.height > 0 else { return nil }
+        let xs = sketch.joined().map(\.x), ys = sketch.joined().map(\.y)
+        guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return nil }
+        let dx = (size.width - left - right) / 2, dy = (size.height - top - bottom) / 2
+        return sketch.map { $0.map { CGPoint(x: $0.x + dx, y: $0.y + dy) } }
+    }
 
     /// Called once, as the app starts, before TipKit is configured.
     @MainActor
@@ -232,8 +272,10 @@ private struct ScreenshotWindowSizer: NSViewRepresentable {
             DispatchQueue.main.async { [size] in
                 let visible = window.screen?.visibleFrame ?? .zero
                 window.isRestorable = false
+                // Against the right edge of the screen, which keeps the wide
+                // popover of a button near the window's edge inside it.
                 window.setFrame(
-                    NSRect(x: visible.minX + 40, y: visible.maxY - size.height - 40,
+                    NSRect(x: visible.maxX - size.width, y: visible.maxY - size.height - 40,
                            width: size.width, height: size.height),
                     display: true
                 )

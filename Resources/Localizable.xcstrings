@@ -94,6 +94,9 @@
     "Cancel" : {
 
     },
+    "Clear" : {
+
+    },
     "Clear Filter" : {
 
     },
@@ -133,6 +136,12 @@
     "Complete" : {
 
     },
+    "Copy" : {
+
+    },
+    "Copy Typst Code" : {
+
+    },
     "Couldn’t Change the Package" : {
 
     },
@@ -169,6 +178,21 @@
     "Done" : {
 
     },
+    "Drag into your document or another app" : {
+
+    },
+    "Draw" : {
+
+    },
+    "Draw a symbol" : {
+
+    },
+    "Draw Symbol" : {
+
+    },
+    "Draw Symbol…" : {
+
+    },
     "Duplicate" : {
 
     },
@@ -185,6 +209,12 @@
 
     },
     "Enable Auto Preview" : {
+
+    },
+    "Equation" : {
+
+    },
+    "Eraser" : {
 
     },
     "Errors in the paragraph you're editing keep their line tint, but the message popup waits until the caret leaves the paragraph." : {
@@ -334,6 +364,9 @@
     "Insert" : {
 
     },
+    "Insert %@" : {
+
+    },
     "Insert Figure" : {
 
     },
@@ -358,6 +391,9 @@
     "Kept the versions edited here" : {
 
     },
+    "Keyboard" : {
+
+    },
     "Language service failed" : {
 
     },
@@ -365,6 +401,9 @@
 
     },
     "Logs" : {
+
+    },
+    "Matching symbols and their Typst names appear here." : {
 
     },
     "Move failed" : {
@@ -436,6 +475,9 @@
     "Pane Divider" : {
 
     },
+    "Paste an equation to edit" : {
+
+    },
     "Paste failed" : {
 
     },
@@ -446,6 +488,9 @@
 
     },
     "PDF won't export on close" : {
+
+    },
+    "Pen" : {
 
     },
     "Photo import failed" : {
@@ -487,10 +532,16 @@
     "Quick Actions…" : {
 
     },
+    "Read by an on-device model. It can be wrong." : {
+
+    },
     "Recent Searches" : {
 
     },
     "Recompile Delay" : {
+
+    },
+    "Redo" : {
 
     },
     "References" : {
@@ -619,6 +670,9 @@
     "Source update failed" : {
 
     },
+    "space" : {
+
+    },
     "Spelling and Autocorrect in Prose" : {
 
     },
@@ -634,6 +688,9 @@
     "Stop Showing Function Help Automatically" : {
 
     },
+    "Symbol" : {
+
+    },
     "Symbol Name" : {
 
     },
@@ -646,16 +703,28 @@
     "Target selection failed" : {
 
     },
+    "That couldn’t be read as an equation. Try writing it larger, or with more space between the parts." : {
+
+    },
     "The font could not be read." : {
 
     },
     "The image could not be displayed." : {
 
     },
+    "The on-device model isn’t responding. Try again later." : {
+
+    },
     "The PDF could not be displayed." : {
 
     },
+    "The selection can’t be written out by itself. What you write here takes its place." : {
+
+    },
     "Theme" : {
+
+    },
+    "This can’t be written out." : {
 
     },
     "This file has unsaved changes here and was also modified by another program. Keep your version, or replace it with the version on disk?" : {
@@ -673,7 +742,13 @@
     "Toggle Sidebar" : {
 
     },
+    "Tool" : {
+
+    },
     "Typeset" : {
+
+    },
+    "Typeset equation" : {
 
     },
     "Typeset includes the packages its sample document uses and downloads others from Typst Universe when a document imports them. Each package is its author's work under its own license. Choose one to read its license, get its source, or replace it with your own version." : {
@@ -685,6 +760,9 @@
     "Typst %@" : {
 
     },
+    "Typst code" : {
+
+    },
     "Typst Packages" : {
 
     },
@@ -692,6 +770,9 @@
 
     },
     "typst.app documentation" : {
+
+    },
+    "Undo" : {
 
     },
     "Update References When Renaming or Moving Files" : {
@@ -704,6 +785,12 @@
 
     },
     "When Auto Preview is on, how long to wait after each compile before automatically recompiling again." : {
+
+    },
+    "Write an equation" : {
+
+    },
+    "Write or paste an equation" : {
 
     },
     "Write skipped" : {

@@ -7,7 +7,7 @@
 SCHEME := Typeset
 CONFIGURATION := Debug
 
-.PHONY: all icons macos ios screenshots clean
+.PHONY: all icons symbols macos ios screenshots clean
 
 all: macos
 
@@ -16,6 +16,16 @@ all: macos
 # never depend on it (nor does Xcode's).
 icons:
 	swift Scripts/generate-icons.swift
+
+# Regenerates the names and shapes Draw Symbol matches sketches against, from
+# the symbol list and math font of the Typst in Vendor. Committed like the
+# icons; run it after moving the Typst submodule and building once.
+symbols:
+	mkdir -p build/symbols
+	cp Scripts/generate-symbol-shapes.swift build/symbols/main.swift
+	swiftc -O -o build/symbols/generate build/symbols/main.swift \
+		Sources/TypesetCore/StrokeTopology.swift Sources/TypesetCore/StrokePath.swift Sources/TypesetCore/GlyphCenterline.swift
+	build/symbols/generate
 
 macos:
 	xcodebuild build -scheme $(SCHEME) -configuration $(CONFIGURATION) -destination 'platform=macOS'

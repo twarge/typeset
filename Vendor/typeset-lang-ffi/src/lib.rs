@@ -6,6 +6,7 @@ use libc::c_char;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{CStr, CString};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -19,6 +20,7 @@ use typst::syntax::{
 };
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
+use typst::visualize::{CurveItem, Geometry};
 use typst::{Feature, Library, LibraryExt, World, WorldExt};
 use typst_ide::{
     Completion as IdeCompletion, CompletionKind as IdeCompletionKind,
@@ -731,6 +733,61 @@ pub extern "C" fn typeset_typst_warm_fonts() -> *mut c_char {
     })
 }
 
+/// Says what a symbol typed at `utf8_offset` in `text` would be read as:
+/// "math", "literal" (a string, raw text or a comment, where only the
+/// character itself will do) or "content" (markup and code alike, both of
+/// which take an equation). Needs no session: it only parses.
+#[unsafe(no_mangle)]
+pub extern "C" fn typeset_typst_insertion_context(
+    text: *const c_char,
+    utf8_offset: u32,
+) -> *mut c_char {
+    // Not JSON, like the version below: a panic reads as "content".
+    into_c_string(
+        contain_panic(|| {
+            let text = read_c_string(text)?;
+            Ok(insertion_context_for(&text, utf8_offset as usize).to_string())
+        })
+        .unwrap_or_default(),
+    )
+}
+
+/// Lays out a document, meant to be one equation on a page that fits it, and
+/// returns the outlines on its first page as an `EquationLayoutResponse`.
+/// Unlike the other compiles it leaves alone the document kept for
+/// completions, which this isn't.
+#[unsafe(no_mangle)]
+pub extern "C" fn typeset_typst_equation_layout(
+    root: *const c_char,
+    main_path: *const c_char,
+    package_path: *const c_char,
+    package_cache_path: *const c_char,
+    overlay_json: *const c_char,
+) -> *mut c_char {
+    let response = contain_panic(|| {
+        equation_layout_response(root, main_path, package_path, package_cache_path, overlay_json)
+    })
+    .unwrap_or_else(EquationLayoutResponse::error);
+    into_c_string(to_json(&response))
+}
+
+/// Finds the expression that a selection inside an equation covers, widened to
+/// one that means something by itself. Returns a `MathExpression` as JSON, or
+/// "null" for a selection that isn't math. Needs no session: it only parses.
+#[unsafe(no_mangle)]
+pub extern "C" fn typeset_typst_math_expression(
+    text: *const c_char,
+    start_utf8: u32,
+    end_utf8: u32,
+) -> *mut c_char {
+    let expression = contain_panic(|| {
+        let text = read_c_string(text)?;
+        Ok(math_expression_for(&text, start_utf8 as usize, end_utf8 as usize))
+    })
+    .unwrap_or_default();
+    into_c_string(to_json(&expression))
+}
+
 /// Returns the version string of the embedded Typst compiler (e.g. "0.15.0").
 #[unsafe(no_mangle)]
 pub extern "C" fn typeset_typst_version() -> *mut c_char {
@@ -1063,15 +1120,24 @@ fn compile_paged_document(
     package_cache_path: &str,
     overlay: HashMap<String, Bytes>,
 ) -> Result<(RenderWorld, PagedDocument, Vec<SourceDiagnostic>), RenderResponse> {
+    let compilation = compile_paged_document_uncached(root, main_path, package_path, package_cache_path, overlay)?;
+    cache_paged_document(&compilation.1);
+    Ok(compilation)
+}
+
+fn compile_paged_document_uncached(
+    root: &str,
+    main_path: &str,
+    package_path: &str,
+    package_cache_path: &str,
+    overlay: HashMap<String, Bytes>,
+) -> Result<(RenderWorld, PagedDocument, Vec<SourceDiagnostic>), RenderResponse> {
     let world = RenderWorld::new(root, main_path, package_path, package_cache_path, overlay)
         .map_err(RenderResponse::error)?;
     let typst::diag::Warned { output, warnings } = typst::compile::<PagedDocument>(&world);
     comemo::evict(COMEMO_EVICT_MAX_AGE);
     match output {
-        Ok(document) => {
-            cache_paged_document(&document);
-            Ok((world, document, warnings.into_iter().collect()))
-        }
+        Ok(document) => Ok((world, document, warnings.into_iter().collect())),
         Err(errors) => {
             let diagnostics = render_diagnostics(&world, errors.iter().chain(warnings.iter()));
             let message = if diagnostics.is_empty() {
@@ -1081,6 +1147,190 @@ fn compile_paged_document(
             };
             Err(RenderResponse::compile_error(message, diagnostics))
         }
+    }
+}
+
+/// What an equation looks like, for drawing it by hand.
+#[derive(Serialize, Default)]
+struct EquationLayoutResponse {
+    ok: bool,
+    message: Option<String>,
+    /// The page, in points.
+    width: f64,
+    height: f64,
+    items: Vec<EquationLayoutItem>,
+}
+
+/// One character as it was set, with all the pieces a tall brace may be built
+/// from, or one line, such as a fraction's.
+#[derive(Serialize)]
+struct EquationLayoutItem {
+    /// Empty for a line.
+    text: String,
+    /// SVG path data in points from the page's top left. Only M, L, Q, C and Z.
+    path: String,
+    /// How thick to stroke the path, or 0 to fill it.
+    stroke: f64,
+}
+
+impl EquationLayoutResponse {
+    fn error(message: String) -> Self {
+        Self { message: Some(message), ..Default::default() }
+    }
+}
+
+fn equation_layout_response(
+    root: *const c_char,
+    main_path: *const c_char,
+    package_path: *const c_char,
+    package_cache_path: *const c_char,
+    overlay_json: *const c_char,
+) -> Result<EquationLayoutResponse, String> {
+    let (_, document, _) = match compile_paged_document_uncached(
+        &read_c_string(root)?,
+        &read_c_string(main_path)?,
+        &read_c_string(package_path)?,
+        &read_c_string(package_cache_path)?,
+        parse_overlay(overlay_json)?,
+    ) {
+        Ok(compilation) => compilation,
+        Err(response) => {
+            return Err(response.message.unwrap_or_else(|| "Typst compilation failed.".to_string()));
+        }
+    };
+    let page = document.pages().first().ok_or("The equation has no page.")?;
+    let mut items = Vec::new();
+    collect_equation_items(&page.frame, Transform::identity(), &mut items);
+    let size = page.frame.size();
+    Ok(EquationLayoutResponse {
+        ok: true,
+        message: None,
+        width: size.x.to_pt(),
+        height: size.y.to_pt(),
+        items,
+    })
+}
+
+fn collect_equation_items(frame: &Frame, transform: Transform, items: &mut Vec<EquationLayoutItem>) {
+    for (position, item) in frame.items() {
+        let transform = transform.pre_concat(Transform::translate(position.x, position.y));
+        match item {
+            FrameItem::Group(group) => {
+                collect_equation_items(&group.frame, transform.pre_concat(group.transform), items);
+            }
+            FrameItem::Text(text) => {
+                let ttf = text.font.ttf();
+                let units = text.size.to_pt() / f64::from(ttf.units_per_em());
+                let (mut x, mut y) = (0.0, 0.0);
+                let mut previous = None;
+                for glyph in &text.glyphs {
+                    let mut path = EquationPath { transform, units, ..Default::default() };
+                    path.x = x + glyph.x_offset.at(text.size).to_pt();
+                    path.y = y + glyph.y_offset.at(text.size).to_pt();
+                    ttf.outline_glyph(ttf_parser::GlyphId(glyph.id), &mut path);
+                    x += glyph.x_advance.at(text.size).to_pt();
+                    y += glyph.y_advance.at(text.size).to_pt();
+                    if path.data.is_empty() {
+                        continue;
+                    }
+                    // Glyphs for the same characters are pieces of one shape.
+                    if previous == Some(glyph.range())
+                        && let Some(last) = items.last_mut()
+                    {
+                        last.path.push_str(&path.data);
+                    } else {
+                        items.push(EquationLayoutItem {
+                            text: text.text.get(glyph.range()).unwrap_or_default().to_string(),
+                            path: path.data,
+                            stroke: 0.0,
+                        });
+                    }
+                    previous = Some(glyph.range());
+                }
+            }
+            FrameItem::Shape(shape, _) => {
+                let mut path = EquationPath { transform, ..Default::default() };
+                match &shape.geometry {
+                    Geometry::Line(end) => {
+                        path.command('M', &[Point::zero()]);
+                        path.command('L', &[*end]);
+                    }
+                    Geometry::Rect(size) => {
+                        path.command('M', &[Point::zero()]);
+                        path.command('L', &[Point::with_x(size.x)]);
+                        path.command('L', &[size.to_point()]);
+                        path.command('L', &[Point::with_y(size.y)]);
+                        path.command('Z', &[]);
+                    }
+                    Geometry::Curve(curve) => {
+                        for item in &curve.0 {
+                            match item {
+                                CurveItem::Move(to) => path.command('M', &[*to]),
+                                CurveItem::Line(to) => path.command('L', &[*to]),
+                                CurveItem::Cubic(a, b, to) => path.command('C', &[*a, *b, *to]),
+                                CurveItem::Close => path.command('Z', &[]),
+                            }
+                        }
+                    }
+                }
+                let stroke = shape.stroke.as_ref().map_or(0.0, |stroke| stroke.thickness.to_pt());
+                if stroke > 0.0 || shape.fill.is_some() {
+                    items.push(EquationLayoutItem { text: String::new(), path: path.data, stroke });
+                }
+            }
+            FrameItem::Image(..) | FrameItem::Link(..) | FrameItem::Tag(_) => {}
+        }
+    }
+}
+
+/// Writes outlines as SVG path data, in the page's coordinates.
+#[derive(Default)]
+struct EquationPath {
+    data: String,
+    transform: Transform,
+    /// Where a glyph sits and the size of a font unit. A glyph's y runs up.
+    x: f64,
+    y: f64,
+    units: f64,
+}
+
+impl EquationPath {
+    fn command(&mut self, letter: char, points: &[Point]) {
+        self.data.push(letter);
+        for point in points {
+            let point = point.transform(self.transform);
+            // Writing to a string can't fail.
+            let _ = write!(self.data, "{:.2} {:.2} ", point.x.to_pt(), point.y.to_pt());
+        }
+    }
+
+    fn glyph_point(&self, x: f32, y: f32) -> Point {
+        Point::new(
+            Abs::pt(self.x + f64::from(x) * self.units),
+            Abs::pt(-(self.y + f64::from(y) * self.units)),
+        )
+    }
+}
+
+impl ttf_parser::OutlineBuilder for EquationPath {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.command('M', &[self.glyph_point(x, y)]);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.command('L', &[self.glyph_point(x, y)]);
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.command('Q', &[self.glyph_point(x1, y1), self.glyph_point(x, y)]);
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.command('C', &[self.glyph_point(x1, y1), self.glyph_point(x2, y2), self.glyph_point(x, y)]);
+    }
+
+    fn close(&mut self) {
+        self.command('Z', &[]);
     }
 }
 
@@ -5674,6 +5924,212 @@ fn syntax_range_contains_identifier(
     false
 }
 
+/// See `typeset_typst_insertion_context`. Follows the syntax tree down to the
+/// innermost node around the offset, switching as it enters each kind.
+fn insertion_context_for(text: &str, offset: usize) -> &'static str {
+    let root = parse(text);
+    let mut context = "content";
+    let mut node = &root;
+    let mut node_start = 0;
+    'descend: loop {
+        let mut start = node_start;
+        let mut after_hash = false;
+        for child in node.children() {
+            let end = start + child.len();
+            // Nothing after these closes them, so their end is still inside.
+            // The parser leaves the spaces after an unclosed equation out of it.
+            let is_open_ended = match child.kind() {
+                SyntaxKind::LineComment => offset == end,
+                SyntaxKind::Equation => {
+                    let is_closed = child.children().len() > 1
+                        && child.children().last().is_some_and(|last| last.kind() == SyntaxKind::Dollar);
+                    !is_closed
+                        && offset >= end
+                        && text.get(end..offset).is_some_and(|gap| gap.trim().is_empty())
+                }
+                _ => false,
+            };
+            if start < offset && (offset < end || is_open_ended) {
+                match child.kind() {
+                    SyntaxKind::Equation => context = "math",
+                    SyntaxKind::Str
+                    | SyntaxKind::Raw
+                    | SyntaxKind::LineComment
+                    | SyntaxKind::BlockComment => return "literal",
+                    SyntaxKind::ContentBlock | SyntaxKind::CodeBlock => context = "content",
+                    // `#` in math escapes to code for the expression after it.
+                    _ if after_hash => context = "content",
+                    _ => {}
+                }
+                node = child;
+                node_start = start;
+                continue 'descend;
+            }
+            after_hash = child.kind() == SyntaxKind::Hash;
+            start = end;
+        }
+        return context;
+    }
+}
+
+/// An expression inside an equation; see `typeset_typst_math_expression`.
+#[derive(Serialize, Debug, PartialEq)]
+struct MathExpression {
+    start_utf8: usize,
+    end_utf8: usize,
+    /// Whether it is part of a fraction, script or root, so that anything
+    /// longer put in its place needs parentheses around it.
+    is_operand: bool,
+    /// The definitions and imports before it, which it may use.
+    preamble: String,
+}
+
+fn math_expression_for(text: &str, start: usize, end: usize) -> Option<MathExpression> {
+    let start = clamp_to_char_boundary(text, start);
+    let end = clamp_to_char_boundary(text, end).max(start);
+    let selected = &text[start..end];
+    let start = start + (selected.len() - selected.trim_start().len());
+    let end = start + selected.trim().len();
+    if start == end {
+        return None;
+    }
+
+    let root = parse(text);
+    // The innermost equation around the selection.
+    let (mut node, mut offset) = (&root, 0);
+    let mut equation = None;
+    'descend: loop {
+        let mut child_start = offset;
+        for child in node.children() {
+            if child_start <= start && end <= child_start + child.len() {
+                (node, offset) = (child, child_start);
+                if node.kind() == SyntaxKind::Equation {
+                    equation = Some((node, offset));
+                }
+                continue 'descend;
+            }
+            child_start += child.len();
+        }
+        break;
+    }
+    let (equation, equation_start) = equation?;
+
+    let mut child_start = equation_start;
+    let mut body = None;
+    for child in equation.children() {
+        if child.kind() == SyntaxKind::Math {
+            body = Some((child, child_start));
+        }
+        child_start += child.len();
+    }
+    let (body, body_start) = body?;
+    let inside = body_start <= start && end <= body_start + body.len();
+    let (range, is_operand) = if inside {
+        enclosing_math(body, body_start, start, end, false)?
+    } else {
+        // A dollar sign was selected, too: all of it.
+        (math_run(body, body_start, body_start, body_start + body.len())?, false)
+    };
+    Some(MathExpression {
+        start_utf8: range.start,
+        end_utf8: range.end,
+        is_operand,
+        preamble: math_preamble(text, &root, equation_start),
+    })
+}
+
+/// The smallest part of `node` around the selection that stands by itself,
+/// and whether it is an operand.
+fn enclosing_math(
+    node: &SyntaxNode,
+    offset: usize,
+    start: usize,
+    end: usize,
+    is_operand: bool,
+) -> Option<(std::ops::Range<usize>, bool)> {
+    let kind = node.kind();
+    let operands = matches!(kind, SyntaxKind::MathAttach | SyntaxKind::MathFrac | SyntaxKind::MathRoot);
+    let mut child_start = offset;
+    let mut after_hash = false;
+    for (index, child) in node.children().enumerate() {
+        let is_name = (kind == SyntaxKind::FuncCall && index == 0) || kind == SyntaxKind::FieldAccess;
+        // `#` in math escapes to code, which goes with its `#` or not at all.
+        if child_start <= start && end <= child_start + child.len() && !is_name && !after_hash
+            && let Some(found) = enclosing_math(child, child_start, start, end, operands)
+        {
+            return Some(found);
+        }
+        after_hash = child.kind() == SyntaxKind::Hash;
+        child_start += child.len();
+    }
+    match kind {
+        SyntaxKind::Math => math_run(node, offset, start, end).map(|range| (range, is_operand)),
+        SyntaxKind::MathAttach
+        | SyntaxKind::MathFrac
+        | SyntaxKind::MathRoot
+        | SyntaxKind::MathDelimited
+        | SyntaxKind::MathText
+        | SyntaxKind::MathIdent
+        | SyntaxKind::MathShorthand
+        | SyntaxKind::FuncCall
+        | SyntaxKind::FieldAccess
+        | SyntaxKind::Escape
+        | SyntaxKind::Str => Some((offset..offset + node.len(), is_operand)),
+        _ => None,
+    }
+}
+
+/// The parts of a sequence that the selection touches, without the spaces
+/// around them.
+fn math_run(node: &SyntaxNode, offset: usize, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
+    let mut run: Option<std::ops::Range<usize>> = None;
+    let mut child_start = offset;
+    let mut hash_start = None;
+    for child in node.children() {
+        let child_end = child_start + child.len();
+        let is_hash = child.kind() == SyntaxKind::Hash;
+        if start < child_end && child_start < end && !child.kind().is_trivia() {
+            let from = hash_start.unwrap_or(child_start);
+            run = Some(run.map_or(from, |run| run.start)..child_end);
+        } else if let (Some(hash), Some(run)) = (hash_start, run.as_mut())
+            && run.end == child_start
+            && start <= hash
+        {
+            // The selection ended on the `#`.
+            run.end = child_end;
+        }
+        hash_start = is_hash.then_some(child_start);
+        child_start = child_end;
+    }
+    run
+}
+
+/// The document's own definitions, imports and settings for math before
+/// `offset`, one to a line.
+fn math_preamble(text: &str, root: &SyntaxNode, offset: usize) -> String {
+    let mut preamble = String::new();
+    let mut child_start = 0;
+    for child in root.children() {
+        let child_end = child_start + child.len();
+        if child_end > offset {
+            break;
+        }
+        let text = &text[child_start..child_end];
+        let is_wanted = match child.kind() {
+            SyntaxKind::LetBinding | SyntaxKind::ModuleImport => true,
+            SyntaxKind::SetRule => text.trim_start_matches("set").trim_start().starts_with("math."),
+            _ => false,
+        };
+        if is_wanted {
+            preamble.push('#');
+            preamble.push_str(text);
+            preamble.push('\n');
+        }
+        child_start = child_end;
+    }
+    preamble
+}
+
 fn prose_ranges_for(text: &str, ignore_commands: bool) -> Vec<ProseRange> {
     let root = parse(text);
     let mut syntax_ranges = Vec::new();
@@ -6990,6 +7446,114 @@ description = "Draw diagrams."
             .unwrap();
         assert_eq!(&block[multiline.edit.start_utf8..multiline.edit.end_utf8], block);
         assert_eq!(multiline.edit.text, "$\nx + y.\n$");
+    }
+
+    #[test]
+    fn reports_what_a_symbol_would_be_inserted_into() {
+        // `|` marks the caret.
+        let context = |marked: &str| {
+            let offset = marked.find('|').unwrap();
+            insertion_context_for(&marked.replacen('|', "", 1), offset)
+        };
+        for math in [
+            "$|$",
+            "$x|$",
+            "$|x$",
+            "a $ x + | y $ b",
+            "$ frac(a, |b) $",
+            "$\n  a &= b \\\n  |\n$",
+            "Unclosed $x + |",
+            "#figure([$x|$])",
+        ] {
+            assert_eq!(context(math), "math", "{math}");
+        }
+        for content in [
+            "|",
+            "word | word",
+            "$x$|",
+            "|$x$",
+            "costs \\$5 and | more",
+            "#let a = |",
+            "#f(|)",
+            "$ #f(a, |b) $",
+            "$ #text[a | b] $",
+        ] {
+            assert_eq!(context(content), "content", "{content}");
+        }
+        for literal in [
+            "#let a = \"b|c\"",
+            "`a|b`",
+            "// note |",
+            "/* a | b */",
+            "$ \"if|f\" $",
+        ] {
+            assert_eq!(context(literal), "literal", "{literal}");
+        }
+    }
+
+    #[test]
+    fn finds_the_expression_a_selection_covers() {
+        // `⟦` and `⟧` mark the selection.
+        let check = |marked: &str, expected: &str, is_operand: bool| {
+            let start = marked.find('⟦').unwrap();
+            let text = marked.replacen('⟦', "", 1);
+            let end = text.find('⟧').unwrap();
+            let text = text.replacen('⟧', "", 1);
+            let found = math_expression_for(&text, start, end).expect(marked);
+            assert_eq!(&text[found.start_utf8..found.end_utf8], expected, "{marked}");
+            assert_eq!(found.is_operand, is_operand, "{marked}");
+        };
+        check("a ⟦$x + y$⟧ b", "x + y", false);
+        check("a $⟦x + y⟧$ b", "x + y", false);
+        check("$ ⟦x + y $⟧", "x + y", false);
+        check("$ x +⟦ y + ⟧z $", "y +", false);
+        check("$ x^⟦2⟧ + 1 $", "2", true);
+        check("$ x⟦^2⟧ + 1 $", "x^2", false);
+        check("$ a/⟦b⟧ $", "b", true);
+        check("$ ⟦a/⟧b $", "a/b", false);
+        check("$ f⟦rac(a⟧, b) $", "frac(a, b)", false);
+        check("$ frac(a, ⟦b⟧ + c) $", "b", false);
+        check("$ frac(⟦a, b⟧) $", "frac(a, b)", false);
+        check("$ x arrow⟦.r⟧ y $", "arrow.r", false);
+        check("$ (⟦a + b⟧) $", "a + b", false);
+        check("$ ⟦(a + ⟧b) $", "(a + b)", false);
+        check("$ a + #text(red)[⟦b⟧] $", "#text(red)[b]", false);
+        check("$ α + ⟦β⟧ $", "β", false);
+        for none in ["wo⟦rd⟧", "`$⟦x⟧$`", "$x$ ⟦ ⟧ $y$", "$ ⟦ ⟧ $"] {
+            let start = none.find('⟦').unwrap();
+            let text = none.replacen('⟦', "", 1);
+            let end = text.find('⟧').unwrap();
+            assert_eq!(math_expression_for(&text.replacen('⟧', "", 1), start, end), None, "{none}");
+        }
+
+        let text = "#import \"a.typ\": b\n#let c = 1\n= Title\n#set math.mat(delim: \"[\")\n#set page(width: 1cm)\n$ x $\n#let d = 2";
+        let start = text.find("x $").unwrap();
+        assert_eq!(
+            math_expression_for(text, start, start + 1).unwrap().preamble,
+            "#import \"a.typ\": b\n#let c = 1\n#set math.mat(delim: \"[\")\n"
+        );
+    }
+
+    #[test]
+    fn lays_out_an_equation_for_drawing() {
+        let root = std::env::temp_dir().join("typeset-equation-layout");
+        fs::create_dir_all(&root).unwrap();
+        let source = "#set page(width: auto, height: auto, margin: 0pt)\n$ x + sqrt(1/2) $";
+        fs::write(root.join("main.typ"), source).unwrap();
+        let c = |value: &str| CString::new(value).unwrap();
+        let (root, main, none) = (c(root.to_str().unwrap()), c("main.typ"), c("/nonexistent"));
+        let response = equation_layout_response(
+            root.as_ptr(), main.as_ptr(), none.as_ptr(), none.as_ptr(), std::ptr::null(),
+        )
+        .unwrap();
+        let texts: Vec<_> = response.items.iter().map(|item| item.text.as_str()).collect();
+        for text in ["𝑥", "+", "√", "1", "2"] {
+            assert_eq!(texts.iter().filter(|found| **found == text).count(), 1, "{texts:?}");
+        }
+        // The root's line and the fraction's.
+        assert_eq!(response.items.iter().filter(|item| item.stroke > 0.0).count(), 2);
+        assert!(response.width > 0.0 && response.height > 0.0);
+        assert!(response.items.iter().all(|item| item.path.starts_with('M')));
     }
 
     #[test]
